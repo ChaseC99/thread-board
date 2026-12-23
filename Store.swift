@@ -14,15 +14,22 @@ struct StateFile:Codable,Equatable {
     mutating func ingest(_ entry:Entry) {
         var e=entry
         // A history refresh may predate a live submission, or lack a timestamp.
-        e.notePrompt(tasks[e.id]?.lastPromptAt)
-        if resurface,let last=done[e.id],let turn=e.activity?.turn,turn != last,(!last.isEmpty || e.updated > (tasks[e.id]?.updated ?? 0)) {done[e.id]=nil}
+        let previous=tasks[e.id]
+        e.notePrompt(previous?.lastPromptAt)
+        if let last=done[e.id] {
+            // A follow-up can be submitted while the same turn is still running.
+            let baseline=previous?.lastPromptAt ?? previous?.activity?.time ?? previous?.updated ?? 0
+            let sent=(e.lastPromptAt ?? 0) > baseline
+            let newTurn=e.activity.map{$0.turn != last && (!last.isEmpty || e.updated > (previous?.updated ?? 0))} ?? false
+            if sent || (resurface && newTurn) {done[e.id]=nil}
+        }
         tasks[e.id]=e
     }
 }
 struct TaskBlock:Identifiable {
     var group:Folder?; var items:[Entry] = []
-    var automatic=false
-    var id:String {(automatic ? "aged-":"")+(group?.id ?? items[0].id)}
+    var archived=false
+    var id:String {(archived ? "aged-":"")+(group?.id ?? items[0].id)}
 }
 let home=FileManager.default.homeDirectoryForCurrentUser
 let support=home.appendingPathComponent("Library/Application Support/Agent Desk")
@@ -277,61 +284,70 @@ final class Desk:ObservableObject {
     }
     func title(_ e:Entry)->String {data.aliases[e.id] ?? e.title}
     func project(_ e:Entry)->String? {e.project.map{data.projects[$0] ?? $0}}
-    func ageStamp(_ e:Entry)->Double {max(e.activity?.time ?? e.updated,data.restoredAt?[e.id] ?? 0)}
-    func restore(_ e:Entry){
+    func ageStamp(_ e:Entry)->Double {
+        max(e.lastPromptAt ?? 0,e.activity?.time ?? e.updated,data.restoredAt?[e.id] ?? 0)
+    }
+    func archive(_ ids:Set<String>){
         var next=data
-        next.done[e.id]=nil
+        for id in ids {
+            guard let entry=next.tasks[id],next.done[id]==nil else {continue}
+            next.done[id]=entry.activity?.turn ?? ""
+            next.restoredAt?[id]=nil
+        }
+        data=next
+        selection.subtract(ids)
+    }
+    func restore(_ ids:Set<String>){
+        var next=data
         var dates=next.restoredAt ?? [:]
-        dates[e.id]=Date().timeIntervalSince1970
+        let time=Date().timeIntervalSince1970
+        for id in ids where next.tasks[id] != nil {
+            next.done[id]=nil
+            dates[id]=time
+        }
         next.restoredAt=dates
         data=next
-        selection.remove(e.id)
+        selection.subtract(ids)
     }
-    func older(_ b:TaskBlock)->Bool {
-        b.items.allSatisfy { e in
-            let p=phase(e)
-            return p != .attention && p != .running && now-ageStamp(e)>=3600
-        }
+    func inactive(_ e:Entry)->Bool {
+        guard now-ageStamp(e)>=3600 else {return false}
+        let p=phase(e)
+        return p != .attention && p != .running
     }
     func summary(_ b:TaskBlock)->Phase {
         b.items.map(phase).min(by:{$0.rawValue<$1.rawValue}) ?? .unknown
     }
     func blocks(menu:Bool=false)->[TaskBlock] {
         let key=menu ? "all":selected
-        if key=="done" {
-            let archived=filtered("done",query)
-            let aged=filtered("all","").filter(older)
-            let ids=Set(aged.flatMap{$0.items.map(\.id)})
-            let matching=filtered("all",query).filter{ids.contains($0.items[0].id)}
-            return archived+matching.map{TaskBlock(group:$0.group,items:$0.items,automatic:true)}
-        }
-        return filtered(key,query,menu)
-    }
-    private func filtered(_ key:String,_ query:String,_ menu:Bool=false)->[TaskBlock]{
         let q=menu ? "":query.trimmingCharacters(in:.whitespacesAndNewlines)
         let rows=data.tasks.values.filter{e in
             let g=data.membership[e.id]
-            guard !data.isProjectHidden(e),(data.done[e.id] != nil)==(key=="done"),
-                  key=="all" || key=="done" || key==g || (key=="loose" && g==nil) else{return false}
-            let group=data.groups.first{$0.id==g}?.name ?? ""
-            return q.isEmpty || [title(e),e.title,project(e) ?? "",group,e.path].contains{$0.localizedCaseInsensitiveContains(q)}
+            return !data.isProjectHidden(e) && (key=="all" || key=="done" || key==g || (key=="loose" && g==nil))
         }
         func before(_ a:Entry,_ b:Entry)->Bool {
             let x=a.lastPromptAt ?? 0, y=b.lastPromptAt ?? 0
             return x==y ? a.id<b.id : x>y
         }
         let map=Dictionary(grouping:rows){data.membership[$0.id] ?? $0.id}
-        return map.map{ k,items in
-            TaskBlock(group:items.count==1 && menu ? nil:data.groups.first{$0.id==k},items:items.sorted(by:before))
-        }.sorted{a,b in
-            if key != "done" {
-                let x=older(a), y=older(b)
-                if x != y {return !x}
+        var result=[TaskBlock]()
+        for (id,items) in map {
+            let group=data.groups.first{$0.id==id}
+            // Classify the whole group before search filters out any active members.
+            let aged=items.allSatisfy{data.done[$0.id] != nil || inactive($0)}
+            let matches=items.filter{e in
+                q.isEmpty || [title(e),e.title,project(e) ?? "",group?.name ?? "",e.path].contains{$0.localizedCaseInsensitiveContains(q)}
             }
+            let sections=Dictionary(grouping:matches){aged || data.done[$0.id] != nil}
+            for (archived,entries) in sections where archived || key != "done" {
+                result.append(TaskBlock(group:menu && entries.count==1 ? nil:group,
+                                        items:entries.sorted(by:before),archived:archived))
+            }
+        }
+        return result.sorted{a,b in
+            if a.archived != b.archived {return !a.archived}
             return before(a.items[0],b.items[0])
         }
     }
-    func dismiss(_ e:Entry){data.done[e.id]=e.activity?.turn ?? "";selection.remove(e.id)}
     func move(_ ids:Set<String>,_ group:String?){
         var next=data
         for id in ids where next.tasks[id] != nil {next.membership[id]=group}

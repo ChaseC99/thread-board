@@ -2,15 +2,20 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ServiceManagement
 struct TaskDrop:DropDelegate {
-    let d:Desk
-    let target:String?
+    var targeted:Binding<Bool>?
+    let perform:(Set<String>)->Void
+    func dropEntered(info:DropInfo){targeted?.wrappedValue=true}
+    func dropExited(info:DropInfo){targeted?.wrappedValue=false}
     func performDrop(info:DropInfo)->Bool {
-        let providers=info.itemProviders(for:[UTType.plainText])
+        targeted?.wrappedValue=false
+        return load(info.itemProviders(for:[UTType.plainText]))
+    }
+    func load(_ providers:[NSItemProvider])->Bool {
         for provider in providers {
             provider.loadObject(ofClass:NSString.self){value,_ in
                 guard let text=value as? String else{return}
                 let keys=Set(text.components(separatedBy:","))
-                DispatchQueue.main.async{ d.move(keys,target) }
+                DispatchQueue.main.async{perform(keys)}
             }
         }
         return !providers.isEmpty
@@ -69,10 +74,11 @@ struct Badge:View {
 struct Actions:View {
     @ObservedObject var d:Desk
     let e:Entry
+    let archived:Bool
     var compact=false
     var body:some View {
-        if d.data.done[e.id] == nil && (compact || d.selected != "done") {Button("Archive",systemImage:"archivebox"){d.dismiss(e)}}
-        else {Button("Restore",systemImage:"arrow.uturn.backward"){d.restore(e)}}
+        if archived {Button("Restore",systemImage:"arrow.uturn.backward"){d.restore([e.id])}}
+        else {Button("Archive",systemImage:"archivebox"){d.archive([e.id])}}
         Button("Open in Codex",systemImage:"arrow.up.right"){d.open(e)}
         Button("Copy Chat Link",systemImage:"link"){d.copy(e)}
         if !compact {
@@ -86,75 +92,114 @@ struct Actions:View {
         }
     }
 }
-struct OlderLabel:View {
+private struct TaskScrollView<Content:View>:View {
+    @ViewBuilder let content:()->Content
+    var body:some View {
+        GeometryReader{viewport in
+            ScrollView {
+                // Let Older fill the unused viewport, while long lists still scroll.
+                VStack(spacing:0){content()}
+                    .frame(minHeight:viewport.size.height,alignment:.top)
+            }
+        }
+    }
+}
+private struct OlderSection<Content:View>:View {
     let count:Int
     @Binding var expanded:Bool
     let compact:Bool
+    var inset:CGFloat=0
+    let archive:(Set<String>)->Void
+    @ViewBuilder let content:()->Content
+    @State private var targeted=false
     var body:some View {
-        Button{expanded.toggle()}label:{
-            HStack(spacing:6){
-                Image(systemName:expanded ? "chevron.down":"chevron.right").font(.caption.bold()).frame(width:12)
-                Text("Older").fontWeight(.semibold)
-                Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
-                Rectangle().fill(Color.secondary.opacity(0.20)).frame(height:1)
-            }.font(.callout).foregroundStyle(.secondary).padding(.horizontal,9).frame(height:compact ? 28:34).contentShape(Rectangle())
-        }.buttonStyle(.plain).help("Chats inactive for at least one hour")
+        LazyVStack(spacing:compact ? 0:1){
+            Button{expanded.toggle()}label:{
+                HStack(spacing:6){
+                    Image(systemName:expanded ? "chevron.down":"chevron.right").font(.caption.bold()).frame(width:12)
+                    Text("Older").fontWeight(.semibold)
+                    Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                    Rectangle().fill(Color.secondary.opacity(0.20)).frame(height:1)
+                    if targeted {Label("Archive",systemImage:"archivebox")}
+                }.font(.callout).foregroundStyle(targeted ? Color.accentColor:Color.secondary)
+                    .padding(.horizontal,9).frame(height:compact ? 28:34).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Archived threads and chats inactive for an hour. Drop here or anywhere below to archive.")
+            if expanded {content()}
+        }
+        .padding(.horizontal,inset).padding(.bottom,compact ? 0:6)
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+        .contentShape(Rectangle())
+        .background(Color.accentColor.opacity(targeted ? 0.12:0),in:RoundedRectangle(cornerRadius:8))
+        .onDrop(of:[UTType.plainText],delegate:TaskDrop(targeted:$targeted,perform:archive))
+    }
+}
+private struct MenuBlocks:View {
+    @ObservedObject var d:Desk
+    let blocks:[TaskBlock]
+    @Binding var flipped:Set<String>
+    let close:()->Void
+    @State private var hover:String?
+    func expanded(_ id:String)->Bool {d.data.expand != flipped.contains(id)}
+    var body:some View {
+        ForEach(blocks){b in
+            VStack(spacing:0){
+                if let g=b.group {
+                    Button {
+                        if !flipped.insert(b.id).inserted {flipped.remove(b.id)}
+                    } label:{
+                        HStack(spacing:5){
+                            Image(systemName:expanded(b.id) ? "chevron.down":"chevron.right").font(.caption.bold()).foregroundStyle(.secondary).frame(width:13)
+                            Text(g.name).bold()
+                            Spacer();if !expanded(b.id) {Badge(phase:d.summary(b),check:d.checkmark(b))}
+                            Text("(\(b.items.count))").foregroundStyle(.secondary)
+                        }.padding(.horizontal,7).frame(height:26).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                if b.group == nil || expanded(b.id) {
+                    ForEach(b.items){e in
+                        Button {close();d.open(e)} label:{
+                            HStack{
+                                Text(d.title(e)).fontWeight(b.group == nil ? .semibold:.regular)
+                                Spacer(minLength:4);Badge(phase:d.phase(e),check:d.checkmark(e))
+                            }.padding(.leading,b.group == nil ? 10:26).padding(.trailing,7).frame(height:26)
+                            .background(hover==e.id ? Color.accentColor.opacity(0.14):.clear,in:RoundedRectangle(cornerRadius:6)).contentShape(Rectangle())
+                        }.buttonStyle(.plain).onHover{hover=$0 ? e.id:nil}
+                            .help([d.title(e),d.project(e)].compactMap{$0}.joined(separator:" · "))
+                            .onDrag{NSItemProvider(object:e.id as NSString)}
+                            .contextMenu{Actions(d:d,e:e,archived:b.archived,compact:true)}
+                    }
+                }
+                if b.id != blocks.last?.id {Divider().frame(height:7)}
+            }
+        }
     }
 }
 struct Compact:View {
     @State private var showOlder=false
     @ObservedObject var d:Desk
     @State var flipped=Set<String>()
-    @State var hover:String?
     let resize:(CGFloat)->Void
     let close:()->Void
     func expanded(_ id:String)->Bool {d.data.expand != flipped.contains(id)}
     var body:some View {
         let blocks=d.blocks(menu:true)
-        let olderCount=blocks.filter(d.older).reduce(0){$0+$1.items.count}
-        let olderID=blocks.first(where:d.older)?.id
-        let visible=blocks.filter{showOlder || !d.older($0)}
+        let current=blocks.filter{!$0.archived}
+        let older=blocks.filter(\.archived)
+        let olderCount=older.reduce(0){$0+$1.items.count}
+        let visible=showOlder ? blocks:current
         let count=visible.reduce(0){$0+($1.group == nil ? 1:1+(expanded($1.id) ? $1.items.count:0))}
-        let ideal=CGFloat((blocks.isEmpty ? 26:count*26)+max(0,visible.count-1)*7)+(d.online ? 50:73)+(olderID==nil ? 0:28)
+        let dividers=max(0,current.count-1)+(showOlder ? max(0,older.count-1):0)
+        let ideal=CGFloat(blocks.isEmpty ? 26:count*26+dividers*7+28)+(d.online ? 50:73)
         VStack(spacing:4){
             if !d.online {Text("History unavailable · showing saved tasks").font(.caption).foregroundStyle(.secondary)}
             if blocks.isEmpty {Text("No open tasks").foregroundStyle(.secondary).frame(maxHeight:.infinity)}
             else {
-                ScrollView {
-                    VStack(spacing:0){
-                        ForEach(blocks){b in
-                            if b.id==olderID {OlderLabel(count:olderCount,expanded:$showOlder,compact:true)}
-                            if showOlder || !d.older(b) {
-                            if let g=b.group {
-                                Button {
-                                    if !flipped.insert(g.id).inserted {flipped.remove(g.id)}
-                                } label:{
-                                    HStack(spacing:5){
-                                        Image(systemName:expanded(g.id) ? "chevron.down":"chevron.right").font(.caption.bold()).foregroundStyle(.secondary).frame(width:13)
-                                        Text(g.name).bold()
-                                        Spacer();if !expanded(g.id) {Badge(phase:d.summary(b),check:d.checkmark(b))}
-                                        Text("(\(b.items.count))").foregroundStyle(.secondary)
-                                    }.padding(.horizontal,7).frame(height:26).contentShape(Rectangle())
-                                }.buttonStyle(.plain)
-                            }
-                            if b.group == nil || expanded(b.id) {
-                                ForEach(b.items){e in
-                                    Button {close();d.open(e)} label:{
-                                        HStack{
-                                            Text(d.title(e)).fontWeight(b.group == nil ? .semibold:.regular)
-                                            Spacer(minLength:4);Badge(phase:d.phase(e),check:d.checkmark(e))
-                                        }.padding(.leading,b.group == nil ? 10:26).padding(.trailing,7).frame(height:26)
-                                        .background(hover==e.id ? Color.accentColor.opacity(0.14):.clear,in:RoundedRectangle(cornerRadius:6)).contentShape(Rectangle())
-                                    }.buttonStyle(.plain).onHover{hover=$0 ? e.id:nil}
-                                        .help([d.title(e),d.project(e)].compactMap{$0}.joined(separator:" · "))
-                                        .contextMenu{Actions(d:d,e:e,compact:true)}
-                                }
-                            }
-                            if b.id != visible.last?.id {Divider().frame(height:7)}
-                            }
-                        }
-                    }.lineLimit(1)
-                }.scrollBounceBehavior(.basedOnSize)
+                TaskScrollView {
+                    MenuBlocks(d:d,blocks:current,flipped:$flipped,close:close)
+                    OlderSection(count:olderCount,expanded:$showOlder,compact:true,archive:d.archive){
+                        MenuBlocks(d:d,blocks:older,flipped:$flipped,close:close)
+                    }
+                }.lineLimit(1).scrollBounceBehavior(.basedOnSize)
             }
             Divider()
             Button{close();d.openWindow?()}label:{HStack{Label("Open Thread Board",systemImage:"macwindow");Spacer();Image(systemName:"arrow.up.forward")}.font(.callout).foregroundStyle(.secondary).padding(.horizontal,9).frame(height:24).contentShape(Rectangle())}.buttonStyle(.plain)
@@ -228,7 +273,7 @@ struct MainView:View {
     var title:String {["all":"All Tasks","done":"Archive","loose":"Ungrouped","settings":"Settings"][d.selected] ?? d.data.groups.first{$0.id==d.selected}?.name ?? "Tasks"}
     func expanded(_ id:String)->Bool {d.data.expand != flip.contains(id)}
     func destination(_ name:String,_ symbol:String,_ key:String)->some View {
-        let active=key=="loose" || d.data.groups.contains(where:{$0.id==key})
+        let active=key=="loose" || key=="done" || d.data.groups.contains(where:{$0.id==key})
         return Button{d.selected=key} label:{
             HStack(spacing:8){
                 Image(systemName:symbol).frame(width:18).foregroundStyle(d.selected==key ? Color.accentColor:Color.secondary)
@@ -236,7 +281,9 @@ struct MainView:View {
                 Spacer(minLength:0)
             }.padding(.horizontal,9).frame(height:31).background(d.selected==key ? Color.accentColor.opacity(0.15):.clear,in:RoundedRectangle(cornerRadius:8)).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(d.selected==key ? .isSelected:[])
-        .onDrop(of:active ? [UTType.plainText]:[],delegate:TaskDrop(d:d,target:key=="loose" ? nil:key))
+        .onDrop(of:active ? [UTType.plainText]:[],delegate:TaskDrop{ids in
+            if key=="done" {d.archive(ids)} else {d.move(ids,key=="loose" ? nil:key)}
+        })
     }
     @ViewBuilder func groupActions(_ g:Folder)->some View {
         Button("Rename Group…"){if let n=d.edit("Rename Group",g.name),let i=d.data.groups.firstIndex(of:g){d.data.groups[i].name=n}}
@@ -303,7 +350,7 @@ struct MainView:View {
     func activate(_ e:Entry){
         let mods=NSEvent.modifierFlags
         if mods.contains(.shift),let a=anchor {
-            let ids=d.blocks().filter{showOlder || !(d.selected=="done" ? $0.automatic:d.older($0))}.flatMap{b in b.group==nil || expanded(b.id) ? b.items.map(\.id):[]}
+            let ids=d.blocks().filter{showOlder || d.selected=="done" || !$0.archived}.flatMap{b in b.group==nil || expanded(b.id) ? b.items.map(\.id):[]}
             if let i=ids.firstIndex(of:a),let j=ids.firstIndex(of:e.id){d.selection=Set(ids[min(i,j)...max(i,j)]);return}
         }
         if mods.contains(.command) || mods.contains(.shift){
@@ -311,20 +358,18 @@ struct MainView:View {
             anchor=e.id
         } else {d.selection=[];anchor=nil;d.open(e)}
     }
-    @ViewBuilder func actions(_ e:Entry)->some View {
+    @ViewBuilder func actions(_ e:Entry,archived:Bool)->some View {
         if d.selection.count>1 && d.selection.contains(e.id){
             Button("Group Selection…"){d.group(d.selection)}
             Menu("Move Selected To"){
                 Button("Ungrouped"){d.move(d.selection,nil)}
                 ForEach(d.data.groups){g in Button(g.name){d.move(d.selection,g.id)}}
             }
-            Button(d.selected=="done" ? "Restore Selected":"Archive Selected"){
-                for id in Array(d.selection){if let item=d.data.tasks[id]{if d.selected=="done"{d.restore(item)}else{d.dismiss(item)}}}
-                d.selection=[]
-            }
-        }else{Actions(d:d,e:e)}
+            if archived {Button("Restore Selected"){d.restore(d.selection)}}
+            else {Button("Archive Selected"){d.archive(d.selection)}}
+        }else{Actions(d:d,e:e,archived:archived)}
     }
-    func row(_ e:Entry,_ small:Bool,_ grouped:Bool)->some View {
+    func row(_ e:Entry,_ small:Bool,_ b:TaskBlock)->some View {
         let phase=d.phase(e)
         return HStack(spacing:0){
             Button{activate(e)}label:{
@@ -338,12 +383,12 @@ struct MainView:View {
                     Spacer(minLength:2)
                     if !small {Text(phase.label).foregroundStyle(.secondary).font(.callout).lineLimit(1).fixedSize()}
                     Badge(phase:phase,check:d.checkmark(e)).padding(.trailing,10)
-                }.padding(.leading,(grouped ? 16:0)+(small ? 6:10)).padding(.vertical,small ? 6:9)
+                }.padding(.leading,(b.group != nil ? 16:0)+(small ? 6:10)).padding(.vertical,small ? 6:9)
                 .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
             }.buttonStyle(.plain).help(d.title(e)+" · "+phase.label+"\n"+e.path+"\nClick to open · ⌘-click to select")
         }.background(d.selection.contains(e.id) ? Color.accentColor.opacity(0.21):(hover==e.id ? Color.primary.opacity(0.06):.clear),in:RoundedRectangle(cornerRadius:7))
         .onHover{if $0{hover=e.id}else if hover==e.id{hover=nil}}
-        .contentShape(Rectangle()).contextMenu{actions(e)}
+        .contentShape(Rectangle()).contextMenu{actions(e,archived:b.archived)}
         .onDrag { NSItemProvider(object:(d.selection.contains(e.id) ? d.selection.joined(separator:","):e.id) as NSString) }
     }
     func groupCard(_ b:TaskBlock,_ g:Folder,_ small:Bool)->some View {
@@ -361,29 +406,33 @@ struct MainView:View {
             if expanded(b.id){
                 ForEach(b.items){e in
                     if e.id != b.items.first?.id {Divider().padding(.leading,small ? 22:26)}
-                    row(e,small,true)
+                    row(e,small,b)
                 }
             }
         }.background(Color.primary.opacity(0.018)).clipShape(RoundedRectangle(cornerRadius:11))
         .overlay(RoundedRectangle(cornerRadius:11).strokeBorder(Color.primary.opacity(0.10)))
-        .padding(.vertical,5).onDrop(of:[UTType.plainText],delegate:TaskDrop(d:d,target:g.id))
+        .padding(.vertical,5).onDrop(of:b.archived ? []:[UTType.plainText],delegate:TaskDrop{d.move($0,g.id)})
+    }
+    @ViewBuilder func taskBlock(_ b:TaskBlock,_ small:Bool)->some View {
+        if let g=b.group {groupCard(b,g,small)}
+        else if let e=b.items.first {row(e,small,b)}
     }
     func tasks(_ small:Bool)->some View {
         let blocks=d.blocks()
-        let aged=blocks.filter{d.selected=="done" ? $0.automatic:d.older($0)}
-        let olderID=aged.first?.id
+        let current=d.selected=="done" ? blocks:blocks.filter{!$0.archived}
+        let aged=blocks.filter(\.archived)
         let olderCount=aged.reduce(0){$0+$1.items.count}
+        let inset:CGFloat=small ? 6:12
         return VStack(spacing:0){
-            ScrollView {
+            TaskScrollView {
                 LazyVStack(spacing:1){
-                    ForEach(blocks){b in
-                        if b.id==olderID {OlderLabel(count:olderCount,expanded:$showOlder,compact:false)}
-                        if showOlder || !(d.selected=="done" ? b.automatic:d.older(b)) {
-                        if let g=b.group {groupCard(b,g,small)}
-                        else if let e=b.items.first {row(e,small,false)}
-                        }
+                    ForEach(current){b in taskBlock(b,small)}
+                }.padding(.horizontal,inset).padding(.top,6).padding(.bottom,d.selected=="done" ? 6:0)
+                if d.selected != "done" && !blocks.isEmpty {
+                    OlderSection(count:olderCount,expanded:$showOlder,compact:false,inset:inset,archive:d.archive){
+                        ForEach(aged){b in taskBlock(b,small)}
                     }
-                }.padding(.horizontal,small ? 6:12).padding(.vertical,6)
+                }
             }.id(d.selected)
             .overlay{if blocks.isEmpty {ContentUnavailableView(d.query.isEmpty ? "No tasks":"No matches",systemImage:"tray")}}
             Divider()

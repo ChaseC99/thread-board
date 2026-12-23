@@ -23,6 +23,7 @@ Threads appear newest first by the last message you sent. A group takes the posi
 
 - Press **⌘F** to search or **⌘R** to refresh the 30 most recent local threads.
 - **⌘-click** threads, then press **⌘G** to group them.
-- Right-click a thread to rename or archive it locally. By default, a new turn brings it back.
+- Drop a thread or selection on or below **Older** to archive it locally. You can also drop it on **Archive** in the sidebar. Right-click a thread to archive or rename it.
+- **Older** and **Archive** show the same threads. Right-click one and choose **Restore**, or send a message in Codex to bring it back.
 
 History works without hooks. For live activity and approval alerts, follow the [optional hook setup](docs/guide.md#live-activity). The [guide](docs/guide.md) also covers privacy, troubleshooting, and development checks.

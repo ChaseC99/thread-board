@@ -135,7 +135,7 @@ check(d.checkmark(nextTurn) == .unopened,"opening a running thread does not mark
 d.now=3612
 check(d.checkmark(pair) == .hidden && d.checkmark(nextTurn) == .hidden,"both check colors expire")
 d.now=13
-d.dismiss(recent)
+d.archive([recent.id])
 check(d.checkmark(recent) == .hidden,"dismissed")
 recent.activity=Activity(turn:"2",event:"unconfirmed",time:11)
 recent.accept(Activity(turn:"2",event:"PreModelRequest",time:12))
@@ -176,10 +176,9 @@ f.close()
 
 
 d.online=true;d.now=4000
-let oldBlock=TaskBlock(group:nil,items:[other])
-check(d.older(oldBlock),"old task")
+check(d.inactive(other),"old task")
 var fresh=other;fresh.activity=Activity(turn:"b",event:"Stop",time:3900)
-check(!d.older(TaskBlock(group:nil,items:[fresh])),"recent task")
+check(!d.inactive(fresh),"recent task")
 var run=fresh;run.activity=Activity(turn:"c",event:"UserPromptSubmit",time:3950)
 var alert=run;alert.activity=Activity(turn:"d",event:"PermissionRequest",time:3960)
 if d.phase(run) == .running {
@@ -192,12 +191,57 @@ let week=UsageWindow(id:"Weekly",remaining:79,reset:epoch.addingTimeInterval(604
 check(abs(week.elapsed(epoch.addingTimeInterval(86400))! - 1.0/7.0)<0.00001,"one day tick")
 check(week.countdown(epoch.addingTimeInterval(86400))=="79% remaining, resets in 6d 0h","countdown")
 d.data=StateFile();d.data.ingest(other);d.selected="done"
-check(d.blocks().first?.automatic==true,"auto archive")
-d.dismiss(other)
-check(d.blocks().count==1 && d.blocks()[0].automatic==false,"no duplicate")
-d.restore(other)
+check(d.blocks().first?.archived==true,"auto archive")
+d.archive([other.id])
+check(d.blocks().count==1 && d.blocks()[0].archived,"no duplicate")
+d.restore([other.id])
 check(d.blocks().isEmpty,"restored")
-d.selected="all";check(!d.older(d.blocks()[0]),"restored above Older")
+d.selected="all";check(!d.blocks()[0].archived,"restored above Older")
+do {
+    d.data=StateFile()
+    var active=Entry(id:UUID().uuidString,title:"Active",path:"/a",updated:3850)
+    active.accept(Activity(turn:"live",event:"UserPromptSubmit",time:3850))
+    d.data.ingest(active)
+    d.data.ingest(other)
+    let group=Folder(name:"Pair")
+    d.data.groups=[group]
+    d.move([active.id,other.id],group.id)
+    d.query=other.title
+    check(d.blocks().first?.archived==false,"search preserves a recent group's section")
+    d.query=""
+    d.selection=[active.id]
+    d.archive([active.id,"missing"])
+    check(d.selection.isEmpty && d.data.done==[active.id:"live"],"archive only known rows and clear selection")
+    check(d.data.membership[active.id]==group.id,"archive preserves group")
+    check(d.blocks().count==1 && d.blocks()[0].items.count==2 && d.blocks()[0].archived,"manual and idle threads share Older")
+    check(d.blocks(menu:true).first?.archived==true,"menu uses the same section")
+    d.selected="done"
+    check(d.blocks().flatMap{$0.items.map(\.id)}==[active.id,other.id],"Archive matches Older in send order")
+    d.restore([other.id])
+    d.selected="all"
+    check(d.blocks().map(\.archived)==[false,true] && Set(d.blocks().map(\.id)).count==2,"split a group across sections")
+    d.archive([active.id,other.id])
+    check(d.data.done.count==2,"archive a selection")
+    d.data=try JSONDecoder().decode(StateFile.self,from:JSONEncoder().encode(d.data))
+    active.accept(Activity(turn:"live",event:"PreModelRequest",time:3980,promptAt:3850))
+    d.data.ingest(active)
+    check(d.data.done[active.id] != nil,"later activity with the old send time stays archived")
+    active.accept(Activity(turn:"live",event:"UserPromptSubmit",time:3990))
+    d.data.ingest(active)
+    check(d.data.done[active.id]==nil && !d.blocks()[0].archived,"same-turn follow-up restores")
+    d.archive([active.id])
+    active.accept(Activity(turn:"live",event:"Stop",time:3999,promptAt:3995))
+    d.data.ingest(active)
+    check(d.data.done[active.id]==nil,"follow-up preserved across coalesced hooks restores")
+    d.data.membership=[:]
+    var history=other
+    history.lastPromptAt=3998
+    d.data.ingest(history)
+    check(d.data.done.isEmpty && d.blocks().allSatisfy{!$0.archived},"history-only send restores even with stale status")
+    d.archive([active.id,other.id])
+    d.restore([active.id,other.id])
+    check(d.data.done.isEmpty && d.blocks().allSatisfy{!$0.archived},"restore a selection")
+}
 let meter=Feed()
 let snapshot=try meter.readUsage()
 print("Usage",snapshot.0.map{($0.id,$0.remaining)},"Total checks",checks)
