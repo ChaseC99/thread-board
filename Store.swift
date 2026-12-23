@@ -3,8 +3,10 @@ import UserNotifications
 import ServiceManagement
 
 struct Folder:Codable,Identifiable,Hashable { var id=UUID().uuidString;var name:String }
+enum Checkmark: Int { case hidden, opened, unopened }
 struct StateFile:Codable,Equatable {
     var restoredAt:[String:Double]?
+    var openedTurns:[String:String]?
     var tasks=[String:Entry](),groups=[Folder](),membership=[String:String](),aliases=[String:String](),projects=[String:String](),hidden=Set<String>(),done=[String:String]()
     var expand=true,menu=true,dock=false,resurface=true,notify=false
     mutating func ingest(_ entry:Entry) {
@@ -106,15 +108,19 @@ final class Desk:ObservableObject {
     }
     func tick(){
         let time=Date().timeIntervalSince1970
+        let previous=now
         now=time
         if last != nil && !feed.process.isRunning {online=false}
         pulse?.invalidate()
+        checkApprovals(since:previous)
         let phaseDelay=data.tasks.values.compactMap{e->Double? in
             guard let a=e.activity else{return nil}
             let seconds:Double
             switch e.status(true,time){
             case .attention:seconds=300
-            case .running:seconds=900
+            case .running:
+                if let ready=a.approvalAt {return ready-time}
+                seconds=900
             case .finished:guard e.showCheck(at:time) else{return nil};seconds=3600
             default:return nil
             }
@@ -124,8 +130,28 @@ final class Desk:ObservableObject {
         let delay=min(ageDelay,phaseDelay)
         pulse=Timer.scheduledTimer(withTimeInterval:min(150,delay+0.05),repeats:false){[weak self] _ in self?.tick()}
     }
-    func showCheck(_ entry:Entry)->Bool {
-        online && data.done[entry.id]==nil && entry.showCheck(at:now)
+    private func checkApprovals(since previous:Double) {
+        for var entry in data.tasks.values {
+            guard let request=entry.activity, let ready=request.approvalAt,
+                  previous < ready, ready <= now else {continue}
+            // The hook file can change just before the watcher processes it.
+            applyEvent(&entry)
+            if entry.activity != request {data.ingest(entry);continue}
+            guard data.notify, now-ready < 5, !data.hidden.contains(entry.project),
+                  data.done[entry.id]==nil, phase(entry) == .attention else {continue}
+            let content=UNMutableNotificationContent()
+            content.title="Review request in Codex"
+            content.body=title(entry)
+            UNUserNotificationCenter.current().add(.init(identifier:entry.id,content:content,trigger:nil))
+        }
+    }
+    func checkmark(_ entry:Entry)->Checkmark {
+        guard online, data.done[entry.id]==nil, entry.showCheck(at:now),
+              let turn=entry.activity?.turn else {return .hidden}
+        return data.openedTurns?[entry.id]==turn ? .opened : .unopened
+    }
+    func checkmark(_ block:TaskBlock)->Checkmark {
+        block.items.lazy.map(checkmark).max(by:{$0.rawValue < $1.rawValue}) ?? .hidden
     }
     var marks=[String:Double]()
     var valid=true
@@ -240,10 +266,6 @@ final class Desk:ObservableObject {
             applyEvent(&e)
             if e != data.tasks[id] {data.ingest(e);changed=true}
             if ["Stop","Interrupt"].contains(e.activity?.event ?? "") && time-stamp<10 {afterEvent()}
-            if data.notify && !data.hidden.contains(e.project) && e.activity?.event=="PermissionRequest" && time-stamp<5 {
-                let c=UNMutableNotificationContent();c.title="Check approval in Codex";c.body=title(e)
-                UNUserNotificationCenter.current().add(.init(identifier:id,content:c,trigger:nil))
-            }
         }
     }
     func phase(_ e:Entry)->Phase {
@@ -313,8 +335,13 @@ final class Desk:ObservableObject {
         for id in ids where next.tasks[id] != nil {next.membership[id]=group}
         data=next
     }
-    func open(_ e:Entry){
-        guard NSWorkspace.shared.open(e.url) else {error="Unable to open Codex.";openWindow?();return}
+    func open(_ e:Entry, using launch:(URL)->Bool = NSWorkspace.shared.open){
+        guard launch(e.url) else {error="Unable to open Codex.";openWindow?();return}
+        guard checkmark(e) == .unopened, let turn=e.activity?.turn,
+              data.tasks[e.id]?.activity?.turn==turn else {return}
+        var opened=data.openedTurns ?? [:]
+        opened[e.id]=turn
+        data.openedTurns=opened
     }
     func copy(_ e:Entry){NSPasteboard.general.clearContents();NSPasteboard.general.setString(e.url.absoluteString,forType:.string)}
     func edit(_ caption:String,_ value:String,allowEmpty:Bool=false)->String?{

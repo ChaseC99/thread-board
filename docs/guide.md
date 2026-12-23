@@ -14,7 +14,13 @@ The optional hooks report activity across local Codex sessions. They can receive
 
 2. In Thread Board, choose **Settings → Set Up Hooks… → Add Hooks**. This creates `~/.codex/hooks.json`. If the file already exists, setup leaves it untouched. Review the [five definitions](../Hooks.swift) and merge them manually if needed.
 3. In **Codex → Settings → Hooks**, review and approve the five commands that run `Agent Desk.app/Contents/MacOS/Observe`. Refresh Thread Board with **⌘R** and check for **5 of 5** trusted hooks in Settings.
-4. To receive alerts, enable **Notify when approval is requested** in Thread Board. Confirm pending requests in Codex. The approval indicator expires after five minutes or when a new event arrives.
+4. To receive alerts, enable **Notify when approval is requested** in Thread Board.
+
+### Status icons
+
+- A **blue raised hand** means an approval may be waiting in Codex. Thread Board keeps the spinner visible for 12 seconds after a permission request, then checks for newer activity before showing the hand or sending an alert. Slow automatic reviews can still appear here. The hand clears on new activity or five minutes after the request.
+- A **green checkmark** marks a new finished reply. Opening the thread from Thread Board turns the checkmark gray. The next finished reply gets a new green checkmark. Both colors expire one hour after completion.
+- A collapsed group keeps a green checkmark while any recent reply in it is unopened. Requests and running tasks take priority over checkmarks.
 
 ## History and privacy
 
@@ -24,7 +30,7 @@ Thread Board reads local thread metadata through the installed Codex app server.
 - **Missing threads** — Settings can import up to 100 recent chats for the current account. Hosted chats are excluded. Check **Older** for threads inactive for an hour. A group moves there when all its threads are inactive.
 - **Unknown status** — Open Codex and refresh. History checks pause after three minutes without hook activity. A running indicator expires after 15 minutes without fresh evidence.
 
-Thread titles, project paths, groups, settings, and event records stay in `~/Library/Application Support/Agent Desk`. Switching accounts or archiving a thread in Codex does not clear saved rows. Project filters and display names apply to every checkout with the same folder name.
+Thread titles, project paths, groups, settings, event records, and the last finished turn opened from Thread Board stay in `~/Library/Application Support/Agent Desk`. Opening a chat directly in Codex does not change the checkmark. Switching accounts or archiving a thread in Codex does not clear saved rows. Project filters and display names apply to every checkout with the same folder name.
 
 ## Update or remove
 

@@ -3,6 +3,13 @@ typealias Dict = [String:Any]
 struct Activity:Codable,Equatable {
     var turn:String, event:String, time:Double
     var promptAt:Double?
+
+    // PermissionRequest also fires for automatic reviews. Keep showing progress
+    // until the request has gone this long without a newer event.
+    static let approvalDelay: TimeInterval = 12
+    var approvalAt: Double? {
+        event == "PermissionRequest" ? time + Self.approvalDelay : nil
+    }
 }
 struct Entry:Identifiable,Codable,Equatable {
     var id:String, title:String, path:String, updated:Double
@@ -19,10 +26,13 @@ struct Entry:Identifiable,Codable,Equatable {
     var url:URL { URL(string:"codex://threads/"+id)! }
     func status(_ online:Bool, _ now:Double)->Phase {
         guard online, let a=activity else {return .unknown}
+        if let ready=a.approvalAt {
+            if now < ready {return .running}
+            return now-a.time < 300 ? .attention : .unknown
+        }
         switch a.event {
         case "Stop","completed":return .finished
         case "failed","interrupted","Interrupt":return .stopped
-        case "PermissionRequest": return now-a.time < 300 ? .attention : .unknown
         case "UserPromptSubmit","PreModelRequest","inProgress":return now-a.time < 900 ? .running : .unknown
         default:return .unknown
         }
@@ -33,6 +43,7 @@ struct Entry:Identifiable,Codable,Equatable {
         if let b=activity {
             if b.turn==a.turn {
                 if ["failed","interrupted","completed"].contains(b.event) {return}
+                if a.event=="PermissionRequest" && (b.time > a.time || b.event=="Stop" || b.event=="Interrupt") {return}
                 if a.event=="inProgress" && b.event != "inProgress" {return}
                 if a.event=="completed" && b.event=="Interrupt" {return}
             } else if b.time > a.time {return}
@@ -42,7 +53,7 @@ struct Entry:Identifiable,Codable,Equatable {
 }
 enum Phase:Int {
     case attention,running,finished,stopped,unknown
-    var label:String {["Check approval","Running","Finished","Stopped","Unknown"][rawValue]}
+    var label:String {["Review request","Running","Finished","Stopped","Unknown"][rawValue]}
 }
 enum Failure:Error { case offline,unsupported }
 final class Feed {

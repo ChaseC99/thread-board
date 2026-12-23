@@ -20,23 +20,50 @@ struct TaskDrop:DropDelegate {
 
 import UserNotifications
 
+private struct RunningSpinner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // A row can return to Running without getting a new identity.
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+            let turns = context.date.timeIntervalSinceReferenceDate / 1.3
+            Circle()
+                .trim(from: 0, to: 0.7)
+                .stroke(.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .rotationEffect(.degrees(reduceMotion ? 0 : 360 * turns.truncatingRemainder(dividingBy: 1)))
+        }
+        .frame(width: 12, height: 12)
+    }
+}
+
 struct Badge:View {
     let phase:Phase
-    var check=false
-    @State var spinning=false
-    @Environment(\.accessibilityReduceMotion) var reduce
+    var check:Checkmark = .hidden
+    private var label: String {
+        guard phase == .finished else {return phase.label}
+        switch check {
+        case .opened: return "Finished, opened"
+        case .unopened: return "Finished, unopened"
+        case .hidden: return phase.label
+        }
+    }
     var body:some View {
         Group {
             switch phase {
-            case .running:
-                Circle().trim(from:0,to:0.83).stroke(AngularGradient(colors:[.blue.opacity(0.18),.blue,.blue],center:.center),style:StrokeStyle(lineWidth:2.5,lineCap:.round))
-                    .frame(width:14,height:14).rotationEffect(.degrees(spinning ? 360:0)).onAppear{if !reduce {withAnimation(.linear(duration:0.9).repeatForever(autoreverses:false)){spinning=true}}}
-            case .attention:Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(.orange)
-            case .finished:if check {Image(systemName:"checkmark").fontWeight(.bold).foregroundStyle(.green)} else {Color.clear}
+            case .running: RunningSpinner()
+            case .attention:
+                Image(systemName:"hand.raised")
+                    .font(.system(size:14,weight:.medium))
+                    .foregroundStyle(.blue)
+            case .finished:
+                if check != .hidden {
+                    Image(systemName:"checkmark").fontWeight(.bold)
+                        .foregroundStyle(check == .opened ? Color.secondary : Color.green)
+                } else {Color.clear}
             case .stopped:Image(systemName:"stop.circle").foregroundStyle(.secondary)
             case .unknown:Image(systemName:"questionmark.circle").foregroundStyle(.secondary)
             }
-        }.frame(width:18,height:18).accessibilityLabel(phase.label).help(phase == .attention ? "An approval was requested. Check Codex to confirm it's still pending.":phase.label)
+        }.frame(width:18,height:18).accessibilityLabel(label).help(phase == .attention ? "Open Codex to review a possible approval request.":label)
     }
 }
 struct Actions:View {
@@ -105,7 +132,7 @@ struct Compact:View {
                                     HStack(spacing:5){
                                         Image(systemName:expanded(g.id) ? "chevron.down":"chevron.right").font(.caption.bold()).foregroundStyle(.secondary).frame(width:13)
                                         Text(g.name).bold()
-                                        Spacer();if !expanded(g.id) {Badge(phase:d.summary(b),check:b.items.contains(where:d.showCheck))}
+                                        Spacer();if !expanded(g.id) {Badge(phase:d.summary(b),check:d.checkmark(b))}
                                         Text("(\(b.items.count))").foregroundStyle(.secondary)
                                     }.padding(.horizontal,7).frame(height:26).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
@@ -115,7 +142,7 @@ struct Compact:View {
                                     Button {close();d.open(e)} label:{
                                         HStack{
                                             Text(d.title(e)).fontWeight(b.group == nil ? .semibold:.regular)
-                                            Spacer(minLength:4);Badge(phase:d.phase(e),check:d.showCheck(e))
+                                            Spacer(minLength:4);Badge(phase:d.phase(e),check:d.checkmark(e))
                                         }.padding(.leading,b.group == nil ? 10:26).padding(.trailing,7).frame(height:26)
                                         .background(hover==e.id ? Color.accentColor.opacity(0.14):.clear,in:RoundedRectangle(cornerRadius:6)).contentShape(Rectangle())
                                     }.buttonStyle(.plain).onHover{hover=$0 ? e.id:nil}.help(d.title(e)+" · "+d.project(e))
@@ -307,7 +334,7 @@ struct MainView:View {
                     }
                     Spacer(minLength:2)
                     if !small {Text(phase.label).foregroundStyle(.secondary).font(.callout).lineLimit(1).fixedSize()}
-                    Badge(phase:phase,check:d.showCheck(e)).padding(.trailing,10)
+                    Badge(phase:phase,check:d.checkmark(e)).padding(.trailing,10)
                 }.padding(.leading,(grouped ? 16:0)+(small ? 6:10)).padding(.vertical,small ? 6:9)
                 .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
             }.buttonStyle(.plain).help(d.title(e)+" · "+phase.label+"\n"+e.path+"\nClick to open · ⌘-click to select")
@@ -324,7 +351,7 @@ struct MainView:View {
                     Image(systemName:"folder").foregroundStyle(.secondary)
                     Text(g.name).fontWeight(.semibold).lineLimit(1)
                     Spacer(minLength:0)
-                    if !expanded(b.id) {Badge(phase:d.summary(b),check:b.items.contains(where:d.showCheck))}
+                    if !expanded(b.id) {Badge(phase:d.summary(b),check:d.checkmark(b))}
                     Text("\(b.items.count)").font(.caption.bold()).foregroundStyle(.secondary).padding(.horizontal,6).padding(.vertical,2).background(.primary.opacity(0.08),in:Capsule())
                 }.padding(.horizontal,10).frame(height:small ? 32:36).background(Color.primary.opacity(0.035)).contentShape(Rectangle())
             }.buttonStyle(.plain).contextMenu{groupActions(g)}
