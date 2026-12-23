@@ -24,7 +24,7 @@ The optional hooks report activity across local Codex sessions. They can receive
 - A **green checkmark** marks an unopened reply. Open a chat from Thread Board to turn its checkmark gray. New replies in that chat also finish gray, even if a reply was already running when you opened it. Both colors expire one hour after completion.
 - A collapsed group keeps a green checkmark while any recent reply in it is unopened. Requests and running tasks take priority over checkmarks.
 
-The board and menu bar highlight the last chat you opened through Thread Board. Opening another row moves the highlight. Opening **New chat** or a project shortcut, switching chats in Codex, and sending a follow-up in the highlighted chat all leave it in place.
+The board and menu bar highlight the last chat you opened through Thread Board. Opening another row moves the highlight. Opening a project shortcut, switching chats in Codex, and sending a follow-up in the highlighted chat all leave it in place.
 
 The highlight clears when you send a message in a different chat or quit Thread Board. For an unfamiliar chat, Thread Board waits for Codex history to confirm it before clearing the highlight. Background sessions that never appear in history leave it alone.
 
@@ -48,13 +48,13 @@ Thread Board treats chats whose working directory matches `~/Documents/Codex/YYY
 
 ### Project dock
 
-With **Older** collapsed, the narrow board shows up to five projects followed by **New chat** below the app shortcuts when space permits. If only one row fits, use the arrow to switch between groups of three. Projects with the same folder name share a tile that opens the most recently used checkout.
+With **Older** collapsed, the narrow board shows up to six projects below the app shortcuts when space permits. If only one row fits, use the arrow to switch between groups of three. Projects with the same folder name share a tile that opens the most recently used checkout.
 
 In **Settings → Projects**, click the pin beside any project to keep it in the dock. Pins appear first in the order you added them, followed by your most recently messaged projects. Click a filled pin to return a project to normal recency ordering. Pinning and unpinning leave the thread list unchanged. If you hid a project in an earlier version, click **Show** to make it visible again.
 
-Thread Board passes the project path directly to Codex without checking or scanning the folder. **New chat** uses `codex://threads/new` with no project path. Project tiles show the first letter of the display name until you choose an icon.
+Click a tile to start a chat in that project. Thread Board passes the project path directly to Codex without checking or scanning the folder. To start a chat without a project, press [**⌘⌥O** in Codex](https://learn.chatgpt.com/docs/reference/commands).
 
-Right-click or Control-click a tile to edit it. To edit any project, open **Settings → Projects** and click its icon, name, or pencil. Renamed projects show their folder name under the display name in Settings.
+Project tiles show the first letter of the display name until you choose an icon. Right-click or Control-click a tile to edit it. To edit any project, open **Settings → Projects** and click its icon, name, or pencil. Renamed projects show their folder name under the display name in Settings.
 
 Both places open the same editor. Change the display name in the text field, or clear it to use the folder name. Renaming leaves the folder on disk unchanged. Click the icon on the left to choose a local image. Under **Badge**, pick a symbol, **None**, or **Custom** for a grayscale image. Click the checkmark or press Return to finish.
 

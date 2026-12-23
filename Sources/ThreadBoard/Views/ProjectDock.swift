@@ -33,7 +33,7 @@ struct ProjectDock: View {
     private static let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: ProjectDockLayout.columns)
 
     var body: some View {
-        let paged = projects.count + 1 > layout.capacity
+        let paged = projects.count > layout.capacity
         let visible = projects.dropFirst(paged && more ? layout.capacity : 0).prefix(layout.capacity)
         LazyVGrid(columns: Self.columns, spacing: layout.rowSpacing) {
             ForEach(visible) { project in
@@ -42,18 +42,6 @@ struct ProjectDock: View {
                 } rename: { name in
                     d.data.renameProject(project, to: name)
                 }
-            }
-            if !paged || more {
-                DockButton(name: "New chat", layout: layout, open: { d.newChat() }) {
-                    let shape = RoundedRectangle(cornerRadius: layout.iconSize * 0.235, style: .continuous)
-                    Image(systemName: "plus")
-                        .font(.system(size: layout.iconSize * 0.49, weight: .medium))
-                        .frame(width: layout.iconSize, height: layout.iconSize)
-                        .background(.primary.opacity(0.08), in: shape)
-                        .overlay(shape.strokeBorder(.primary.opacity(0.15)))
-                        .accessibilityHidden(true)
-                }
-                .accessibilityLabel("New Codex chat without a project")
             }
         }
         .overlay(alignment: .trailing) {
@@ -76,18 +64,20 @@ struct ProjectDock: View {
     }
 }
 
-private struct DockButton<Icon: View>: View {
-    let name: String
+private struct ProjectTile: View {
+    let project: ProjectShortcut
+    @Binding var style: ProjectIconStyle
     let layout: ProjectDockLayout
     let open: () -> Void
-    @ViewBuilder let icon: () -> Icon
+    let rename: (String) -> Void
     @State private var hovered = false
+    @State private var editing = false
 
     var body: some View {
         Button(action: open) {
             VStack(spacing: layout.labelSpacing) {
-                icon()
-                Text(name)
+                ProjectIcon(project: project, style: style, size: layout.iconSize)
+                Text(project.name)
                     .font(.system(size: layout.compact ? 11 : 11.5, weight: .medium))
                     .multilineTextAlignment(.center)
                     .lineLimit(2, reservesSpace: true)
@@ -101,21 +91,6 @@ private struct DockButton<Icon: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-    }
-}
-
-private struct ProjectTile: View {
-    let project: ProjectShortcut
-    @Binding var style: ProjectIconStyle
-    let layout: ProjectDockLayout
-    let open: () -> Void
-    let rename: (String) -> Void
-    @State private var editing = false
-
-    var body: some View {
-        DockButton(name: project.name, layout: layout, open: open) {
-            ProjectIcon(project: project, style: style, size: layout.iconSize)
-        }
         .projectEditor(for: project, style: $style, isPresented: $editing, rename: rename)
         .accessibilityLabel("New Codex chat in \(project.name)")
         .accessibilityAction(named: "Edit Project") { editing = true }

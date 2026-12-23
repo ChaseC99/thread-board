@@ -4,7 +4,7 @@ import Observation
 
 struct Folder:Codable,Identifiable,Hashable { var id=UUID().uuidString;var name:String }
 struct ProjectShortcut: Identifiable, Hashable {
-    static let limit = 5
+    static let limit = 6
     let name: String
     let path: String
     var id: String { path }
@@ -573,10 +573,9 @@ final class Desk {
         }
         return result
     }
-    func newChat(in project: ProjectShortcut? = nil, using launch: (URL) -> Bool = NSWorkspace.shared.open) {
+    func newChat(in project: ProjectShortcut, using launch: (URL) -> Bool = NSWorkspace.shared.open) {
         // Let Codex resolve the path. Thread Board doesn't need to access the checkout.
-        let link = project == nil ? URL(string: "codex://threads/new") : project?.newChatURL
-        guard let url = link, launch(url) else { error = "Unable to open Codex."; return }
+        guard let url = project.newChatURL, launch(url) else { error = "Unable to open Codex."; return }
     }
     func open(_ e:Entry, at time:Double=Date().timeIntervalSince1970, using launch:(URL)->Bool = NSWorkspace.shared.open){
         guard launch(e.url) else {error="Unable to open Codex.";openWindow?();return}

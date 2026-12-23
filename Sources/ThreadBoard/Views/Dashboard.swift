@@ -13,9 +13,8 @@ struct BoardExtrasLayout {
     init(height: CGFloat, count: Int) {
         let margin: CGFloat = 12
         let minimumGap: CGFloat = 14
-        // The last tile always opens a new chat without specifying a directory.
         dock = ProjectDockLayout(
-            availableHeight: height - Self.compactLinksHeight - margin - minimumGap, count: count + 1)
+            availableHeight: height - Self.compactLinksHeight - margin - minimumGap, count: count)
         let remaining = height - dock.height
         let gaps: CGFloat = dock.rows > 0 ? 2 : 1
         let activitySpace = Self.activityHeight + gaps * Self.pagerHeight + margin

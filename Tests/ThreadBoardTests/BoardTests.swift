@@ -60,11 +60,11 @@ final class BoardTests {
         board.data.projects["five"] = "Five"
         board.archive(["/work/three"])
         let shortcuts = board.data.recentProjects
-        #expect(shortcuts.map(\.name) == ["Five", "four", "three", "two", "one"])
+        #expect(shortcuts.map(\.name) == ["Five", "four", "three", "two", "one", "six"])
         #expect(shortcuts.first?.path == "/other/five")
         first.accept(.init(turn: "follow-up", event: "UserPromptSubmit", time: 10))
         board.ingest([first])
-        #expect(board.data.recentProjects.map(\.name) == ["one", "Five", "four", "three", "two"])
+        #expect(board.data.recentProjects.map(\.name) == ["one", "Five", "four", "three", "two", "six"])
         board.data.hidden.formUnion(["one", "two", "four", "five", "six", "old", "older", "oldest"])
         #expect(board.data.recentProjects.map(\.name) == ["three"])
     }
@@ -79,33 +79,38 @@ final class BoardTests {
         board.data.togglePin(settings[1])
         board.data.togglePin(settings[0])
         board.data.togglePin(settings[5])
-        #expect(board.data.recentProjects.map(\.key) == ["app-2", "app-1", "app-6", "app-7", "app-5"])
+        #expect(board.data.recentProjects.map(\.key) == ["app-2", "app-1", "app-6", "app-7", "app-5", "app-4"])
         #expect(board.blocks().map(\.id) == threads)
         #expect(board.data.hidden.isEmpty)
         board.data.renameProject(settings[1], to: "Two")
         board.data.ingest(Entry(id: "new", title: "Checkout", path: "/other/app-1", updated: 9))
         let saved = Desk(support: root)
-        #expect(saved.data.recentProjects.map(\.name) == ["Two", "app-1", "app-6", "app-7", "app-5"])
+        #expect(saved.data.recentProjects.map(\.name) == ["Two", "app-1", "app-6", "app-7", "app-5", "app-4"])
         #expect(saved.data.recentProjects[1].path == "/other/app-1")
         saved.data.togglePin(settings[1])
-        #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-6", "app-7", "app-5", "app-4"])
+        #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-6", "app-7", "app-5", "app-4", "app-3"])
         saved.data.togglePin(settings[5])
         saved.data.togglePin(settings[0])
         #expect(Desk(support: root).data.projectPins.isEmpty)
-        #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-7", "app-6", "app-5", "app-4"])
+        #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-7", "app-6", "app-5", "app-4", "app-3"])
     }
 
-    @Test func pinLimitPreservesNewChat() {
-        for index in 1...6 {
+    @Test func dockAllowsSixPins() {
+        for index in 1...7 {
             board.data.ingest(Entry(id: "\(index)", title: "Thread", path: "/work/app-\(index)", updated: Double(index)))
         }
         let projects = board.data.settingsProjects
-        for project in projects { board.data.togglePin(project) }
-        #expect(board.data.projectPins == ["app-1", "app-2", "app-3", "app-4", "app-5"])
+        for project in projects.prefix(5) { board.data.togglePin(project) }
+        #expect(board.data.recentProjects.last?.key == "app-7")
+        #expect(board.data.canPin(projects[5]))
+        board.data.togglePin(projects[5])
+        #expect(!board.data.canPin(projects[6]))
+        board.data.togglePin(projects[6])
+        #expect(board.data.projectPins == ["app-1", "app-2", "app-3", "app-4", "app-5", "app-6"])
         #expect(board.data.recentProjects.map(\.key) == board.data.projectPins)
         board.data.togglePin(projects[2])
-        board.data.togglePin(projects[5])
-        #expect(board.data.recentProjects.map(\.key) == ["app-1", "app-2", "app-4", "app-5", "app-6"])
+        board.data.togglePin(projects[6])
+        #expect(board.data.projectPins == ["app-1", "app-2", "app-4", "app-5", "app-6", "app-7"])
     }
 
     @Test func settingsIncludeHiddenAndOlderProjects() throws {
@@ -133,15 +138,15 @@ final class BoardTests {
     }
 
     @Test func projectDockLayout() {
-        #expect(BoardExtrasLayout(height: 500, count: 0).dock.rows == 1)
-        #expect(BoardExtrasLayout(height: 500, count: 2).dock.rows == 1)
-        #expect(BoardExtrasLayout(height: 500, count: 3).dock.rows == 2)
-        #expect(BoardExtrasLayout(height: 137, count: 5).dock.rows == 0)
-        #expect(BoardExtrasLayout(height: 138, count: 5).dock.capacity == 3)
-        #expect(BoardExtrasLayout(height: 209, count: 5).dock.capacity == 3)
-        let compact = BoardExtrasLayout(height: 210, count: 5).dock
+        #expect(BoardExtrasLayout(height: 500, count: 0).dock.rows == 0)
+        #expect(BoardExtrasLayout(height: 500, count: 3).dock.rows == 1)
+        #expect(BoardExtrasLayout(height: 500, count: 4).dock.rows == 2)
+        #expect(BoardExtrasLayout(height: 137, count: 6).dock.rows == 0)
+        #expect(BoardExtrasLayout(height: 138, count: 6).dock.capacity == 3)
+        #expect(BoardExtrasLayout(height: 209, count: 6).dock.capacity == 3)
+        let compact = BoardExtrasLayout(height: 210, count: 6).dock
         #expect(compact.compact && compact.capacity == 6)
-        let full = BoardExtrasLayout(height: 248, count: 5).dock
+        let full = BoardExtrasLayout(height: 248, count: 6).dock
         #expect(!full.compact && full.capacity == 6)
         for layout in [compact, full] {
             #expect(layout.topInset >= 6)
@@ -149,7 +154,7 @@ final class BoardTests {
             #expect(layout.height + layout.topInset == 2 * layout.rowHeight + layout.rowSpacing)
         }
         for height in 60...900 {
-            let layout = BoardExtrasLayout(height: CGFloat(height), count: 5)
+            let layout = BoardExtrasLayout(height: CGFloat(height), count: 6)
             var used: CGFloat = layout.compactLinks ? 48 : 146
             if layout.dock.rows > 0 { used += layout.gap + layout.dock.height }
             if layout.showActivity {
@@ -215,18 +220,6 @@ final class BoardTests {
         #expect(saved.badge == .thumbnail(badge))
         #expect(ProjectArtwork.decode(badge)?.width == 48)
         #expect(!String(decoding: try JSONEncoder().encode(saved), as: UTF8.self).contains("favicon.png"))
-    }
-
-    @Test func newChatWithoutProject() {
-        board.ingest([other])
-        board.open(other, using: { _ in true })
-        board.newChat(using: { _ in false })
-        #expect(board.isCurrent(other) && !board.error.isEmpty)
-        board.error = ""
-        var opened: URL?
-        board.newChat { opened = $0; return true }
-        #expect(opened?.absoluteString == "codex://threads/new")
-        #expect(board.isCurrent(other) && board.error.isEmpty, "opening the composer isn't a send")
     }
 
     @Test func newChatInProject() throws {
