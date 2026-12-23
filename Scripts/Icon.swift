@@ -1,10 +1,10 @@
 import AppKit
 
-let artwork = "Icons/Operator.svg"
+let artwork = "Resources/Icons/Operator.svg"
 guard let image = NSImage(contentsOfFile: artwork) else {
     fatalError("Could not load \(artwork)")
 }
-let iconset = URL(fileURLWithPath: "Desk.iconset", isDirectory: true)
+let iconset = URL(fileURLWithPath: "build/Desk.iconset", isDirectory: true)
 try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 
 for size in [16, 32, 128, 256, 512] {

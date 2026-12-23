@@ -6,7 +6,7 @@ Track local Codex threads from the macOS menu bar. See what's running, what fini
 
 You'll need macOS 14 or later, Xcode or its Command Line Tools, and a signed-in Codex desktop app with local thread history. If you need the build tools, run `xcode-select --install` first.
 
-Run these commands from the repository root to build, install, and open Thread Board.
+The build script uses Swift Package Manager to compile Thread Board and its hook helper, then packages and signs the app locally. Run these commands from the repository root to build, install, and open Thread Board.
 
 ```sh
 bash build.sh &&
@@ -29,4 +29,8 @@ With **Older** collapsed, spare space on the narrow board shows [activity cards]
 - Drag a recently archived thread back into the recent list to undo the archive. The original one-hour inactivity timer keeps running.
 - **Older** and **Archive** show the same threads. Right-click one and choose **Restore**, or send a message in Codex to bring it back.
 
-History works without hooks. For live activity and approval alerts, follow the [optional hook setup](docs/guide.md#live-activity). The [guide](docs/guide.md) also covers privacy, troubleshooting, and development checks.
+History works without hooks. For live activity and approval alerts, follow the [optional hook setup](docs/guide.md#live-activity). The [guide](docs/guide.md) also covers privacy and troubleshooting.
+
+## Development
+
+Open [Package.swift](Package.swift) in Xcode or run `swift build` in Terminal. With Swift 6, `swift test` runs the offline tests. See [development checks](docs/guide.md#development-checks) for release builds, live integration tests and icon generation.

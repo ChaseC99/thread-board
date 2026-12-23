@@ -2,7 +2,7 @@
 
 ## Live activity
 
-The optional hooks report activity across local Codex sessions. They can receive sensitive prompt and tool data. The [helper](../Observer.swift) discards that content and keeps a single record per thread with the latest event name, turn ID, and activity timestamps.
+The optional hooks report activity across local Codex sessions. They can receive sensitive prompt and tool data. The [helper](../Sources/Observe/main.swift) discards that content and keeps a single record per thread with the latest event name, turn ID, and activity timestamps.
 
 1. Install Thread Board in `~/Applications` using the [build instructions](../README.md#install-from-source). The hooks still use the original **Agent Desk** name so existing installations keep their trusted commands. On a fresh install, create the compatibility link.
 
@@ -12,7 +12,7 @@ The optional hooks report activity across local Codex sessions. They can receive
 
    If `Agent Desk.app` already exists, check that it points to `Thread Board.app` before continuing. Leave unrelated apps in place.
 
-2. In Thread Board, choose **Settings → Set Up Hooks… → Add Hooks**. This creates `~/.codex/hooks.json`. If the file already exists, setup leaves it untouched. Review the [five definitions](../Hooks.swift) and merge them manually if needed.
+2. In Thread Board, choose **Settings → Set Up Hooks… → Add Hooks**. This creates `~/.codex/hooks.json`. If the file already exists, setup leaves it untouched. Review the [five definitions](../Sources/ThreadBoard/Hooks.swift) and merge them manually if needed.
 3. In **Codex → Settings → Hooks**, review and approve the five commands that run `Agent Desk.app/Contents/MacOS/Observe`. Refresh Thread Board with **⌘R** and check for **5 of 5** trusted hooks in Settings.
 4. To receive alerts, enable **Notify when approval is requested** in Thread Board.
 
@@ -31,7 +31,7 @@ Thread Board reads local thread metadata through the installed Codex app server.
 
 For active, unarchived threads in visible projects, Thread Board checks for structured question cards about every two seconds. It starts with the 24 most recent items in the current turn and requests new items after that. The local API can return message content. The decoder skips message text, question text, answers, and tool payloads. It keeps the position and pending status in memory only. Question detection requires item history support.
 
-- **History unavailable** — Check that you're signed in and have local chats. Thread Board looks for the [Codex executable](../Feed.swift) bundled with ChatGPT or Codex in `/Applications`, then in `/opt/homebrew/bin` and `/usr/local/bin`. Press **⌘R** to retry.
+- **History unavailable** — Check that you're signed in and have local chats. Thread Board looks for the [Codex executable](../Sources/ThreadBoard/Feed.swift) bundled with ChatGPT or Codex in `/Applications`, then in `/opt/homebrew/bin` and `/usr/local/bin`. Press **⌘R** to retry.
 - **Missing threads** — Settings can import up to 100 recent chats for the current account. Hosted chats are excluded. Check **Older** for threads inactive for an hour. A group moves there when all its threads are inactive.
 - **Unknown status** — Open Codex and refresh. History checks pause after three minutes without hook activity. A running indicator expires after 15 minutes without fresh evidence.
 
@@ -55,13 +55,28 @@ Before moving or uninstalling the app, use **Settings → Remove Hooks…**. If 
 
 ## Development checks
 
-Run the panel layout checks with `bash test/layout.sh`. The model and integration checks below also query local history and usage, so they need a signed-in account with at least one local thread.
+Open [Package.swift](../Package.swift) in Xcode or run the following commands from the repository root. The package has two executable targets and no external dependencies. SwiftPM picks up new Swift files under [ThreadBoard](../Sources/ThreadBoard/) and [Observe](../Sources/Observe/) automatically.
+
+| Command | Result |
+| --- | --- |
+| `swift build` | Compiles both executables in `.build/` |
+| `swift test` | Runs offline model, activity and panel tests using Swift Testing |
+| `bash build.sh` | Builds, packages and signs a debug app at `build/Thread Board.app` |
+| `bash build.sh release` | Builds an optimized app at the same path |
+
+For local UI testing, run `bash build.sh && open "build/Thread Board.app"`. The bundle includes the menu bar icon, app metadata and hook helper. The [packaging script](../build.sh) signs copies of the executables so SwiftPM can reuse its build products.
+
+Use a Swift 6 toolchain for the [tests](../Tests/ThreadBoardTests/). To include the two integration tests that query local history and account usage, run `THREAD_BOARD_LIVE_TESTS=1 swift test` with a signed-in account and at least one local thread.
+
+With Node.js available, run `bash Scripts/test-observer.sh "build/Thread Board.app/Contents/MacOS/Observe"` to check six events using a disposable thread ID. Omit the path to test the installed compatibility link.
+
+### Icons
+
+After editing [Operator.svg](../Resources/Icons/Operator.svg), regenerate the app icon.
 
 ```sh
-swiftc Feed.swift Store.swift Activity.swift Hooks.swift test/main.swift -o test/check
-test/check
+swift Scripts/Icon.swift
+iconutil -c icns build/Desk.iconset -o Resources/Desk.icns
 ```
 
-With the helper link installed and Node.js available, `bash test/observer.sh` checks six events using a disposable thread ID.
-
-After editing [Operator.svg](../Icons/Operator.svg), run `swift Icon.swift` followed by `iconutil -c icns Desk.iconset` to regenerate `Desk.icns`. The build copies [OperatorTemplate.svg](../Icons/OperatorTemplate.svg) directly into the app. Keep the `Template` suffix so macOS tints the menu bar icon automatically.
+The build copies [OperatorTemplate.svg](../Resources/Icons/OperatorTemplate.svg) directly into the app. Keep the `Template` suffix so macOS tints the menu bar icon automatically.
