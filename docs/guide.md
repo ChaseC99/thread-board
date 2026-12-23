@@ -1,0 +1,44 @@
+# Thread Board guide
+
+## Live activity
+
+The optional hooks report activity across local Codex sessions. They can receive sensitive prompt and tool data. The [helper](../Observer.swift) discards that content and keeps a single record per thread with the latest event name, turn ID, and activity timestamps.
+
+1. Install Thread Board in `~/Applications` using the [build instructions](../README.md#install-from-source). The hooks still use the original **Agent Desk** name so existing installations keep their trusted commands. On a fresh install, create the compatibility link.
+
+   ```sh
+   cd "$HOME/Applications" && test ! -e "Agent Desk.app" && ln -s "Thread Board.app" "Agent Desk.app"
+   ```
+
+   If `Agent Desk.app` already exists, check that it points to `Thread Board.app` before continuing. Leave unrelated apps in place.
+
+2. In Thread Board, choose **Settings → Set Up Hooks… → Add Hooks**. This creates `~/.codex/hooks.json`. If the file already exists, setup leaves it untouched. Review the [five definitions](../Hooks.swift) and merge them manually if needed.
+3. In **Codex → Settings → Hooks**, review and approve the five commands that run `Agent Desk.app/Contents/MacOS/Observe`. Refresh Thread Board with **⌘R** and check for **5 of 5** trusted hooks in Settings.
+4. To receive alerts, enable **Notify when approval is requested** in Thread Board. Confirm pending requests in Codex. The approval indicator expires after five minutes or when a new event arrives.
+
+## History and privacy
+
+Thread Board reads local thread metadata through the installed Codex app server. It ignores message previews, requests the latest turn without its items, and never sends prompts or resumes threads. The usage ring shows remaining Codex usage. Hover for time remaining or click for the reset date.
+
+- **History unavailable** — Check that you're signed in and have local chats. Thread Board looks for the [Codex executable](../Feed.swift) bundled with ChatGPT or Codex in `/Applications`, then in `/opt/homebrew/bin` and `/usr/local/bin`. Press **⌘R** to retry.
+- **Missing threads** — Settings can import up to 100 recent chats for the current account. Hosted chats are excluded. Check **Older** for threads inactive for an hour. A group moves there when all its threads are inactive.
+- **Unknown status** — Open Codex and refresh. History checks pause after three minutes without hook activity. A running indicator expires after 15 minutes without fresh evidence.
+
+Thread titles, project paths, groups, settings, and event records stay in `~/Library/Application Support/Agent Desk`. Switching accounts or archiving a thread in Codex does not clear saved rows. Project filters and display names apply to every checkout with the same folder name.
+
+## Update or remove
+
+Quit Thread Board before repeating the install steps. Keep the install path and data folder to preserve hooks and settings.
+
+Before moving or uninstalling the app, use **Settings → Remove Hooks…**. If you edited `hooks.json`, remove only the Thread Board commands manually. Disable **Launch at login**, quit, then remove the compatibility link and app. Delete the data folder only if you want to erase your saved board.
+
+## Development checks
+
+Run the panel layout checks with `bash test/layout.sh`. The model and integration checks below also query local history and usage, so they need a signed-in account with at least one local thread.
+
+```sh
+swiftc Feed.swift Store.swift Hooks.swift test/main.swift -o test/check
+test/check
+```
+
+With the helper link installed and Node.js available, `bash test/observer.sh` checks six events using a disposable thread ID. To rebuild the icon, run `swift Icon.swift` followed by `iconutil -c icns Desk.iconset`.
