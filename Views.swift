@@ -112,24 +112,34 @@ private struct OlderSection<Content:View>:View {
     let archive:(Set<String>)->Void
     @ViewBuilder let content:()->Content
     @State private var targeted=false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View {
         LazyVStack(spacing:compact ? 0:1){
             Button{expanded.toggle()}label:{
                 HStack(spacing:6){
-                    Image(systemName:expanded ? "chevron.down":"chevron.right").font(.caption.bold()).frame(width:12)
+                    Image(systemName:targeted ? "archivebox.fill" : (expanded ? "chevron.down":"chevron.right"))
+                        .font(.caption.bold()).frame(width:12).accessibilityHidden(true)
                     Text("Older").fontWeight(.semibold)
                     Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
-                    Rectangle().fill(Color.secondary.opacity(0.20)).frame(height:1)
-                    if targeted {Label("Archive",systemImage:"archivebox")}
-                }.font(.callout).foregroundStyle(targeted ? Color.accentColor:Color.secondary)
+                    Capsule().fill(Color.secondary.opacity(targeted ? 0.65:0.20)).frame(height:targeted ? 2:1)
+                }.font(.callout).foregroundStyle(targeted ? Color.primary:Color.secondary)
                     .padding(.horizontal,9).frame(height:compact ? 28:34).contentShape(Rectangle())
+                    .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:targeted)
             }.buttonStyle(.plain).help("Archived threads and chats inactive for an hour. Drop here or anywhere below to archive.")
+                .accessibilityHint("Drop here or below to archive threads.")
             if expanded {content()}
         }
         .padding(.horizontal,inset).padding(.bottom,compact ? 0:6)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
         .contentShape(Rectangle())
-        .background(Color.accentColor.opacity(targeted ? 0.12:0),in:RoundedRectangle(cornerRadius:8))
+        .overlay {
+            RoundedRectangle(cornerRadius:compact ? 7:10,style:.continuous)
+                .strokeBorder(Color.primary.opacity(0.38),lineWidth:1.5)
+                .padding(.horizontal,inset/2).padding(.vertical,1)
+                .opacity(targeted ? 1:0)
+                .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:targeted)
+                .allowsHitTesting(false)
+        }
         .onDrop(of:[UTType.plainText],delegate:TaskDrop(targeted:$targeted,perform:archive))
     }
 }
