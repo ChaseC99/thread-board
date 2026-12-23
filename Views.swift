@@ -170,10 +170,15 @@ private struct OlderSection<Content:View>:View {
     @ViewBuilder let content:()->Content
     @State private var targeted=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var spacing:CGFloat {compact ? 0:1}
+    @ViewBuilder private var rows:some View {
+        if expanded && count > 0 {LazyVStack(spacing:spacing){content()}}
+    }
     var body:some View {
         let direction = aboveRecent ? "chevron.up" : "chevron.down"
-        LazyVStack(spacing:compact ? 0:1){
-            if aboveRecent && expanded {content()}
+        // Keep the button out of the lazy stack's first estimate of the row heights.
+        VStack(spacing:spacing){
+            if aboveRecent {rows}
             Button{expanded.toggle()}label:{
                 HStack(spacing:6){
                     Image(systemName:targeted ? "archivebox.fill" : (expanded ? direction : "chevron.right"))
@@ -188,7 +193,7 @@ private struct OlderSection<Content:View>:View {
                 .help(aboveRecent ? "Archived threads and chats inactive for an hour. Drop here or above to archive." : "Archived threads and chats inactive for an hour. Drop here or below to archive.")
                 .accessibilityHint(aboveRecent ? "Drop here or above to archive threads." : "Drop here or below to archive threads.")
                 .id(BoardAnchor.older)
-            if !aboveRecent && expanded {content()}
+            if !aboveRecent {rows}
         }
         .padding(.horizontal,inset).padding(aboveRecent ? .top : .bottom,compact ? 0:6)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:aboveRecent ? .bottom : .top)
@@ -393,6 +398,7 @@ struct MainView:View {
     @State private var hover:String?
     @State private var anchor:String?
     @State private var showOlder=false
+    @State private var atBottom=true
     @State private var carousel = Carousel()
     @FocusState private var searching:Bool
     var title:String {["all":"All Tasks","done":"Archive","loose":"Ungrouped","settings":"Settings"][d.selected] ?? d.data.groups.first{$0.id==d.selected}?.name ?? "Tasks"}
@@ -572,12 +578,16 @@ struct MainView:View {
                         .padding(.bottom,!small && showHistory ? 0:6)
                     }
                     .id(BoardAnchor.recent)
+                    .onGeometryChange(for:Bool.self) { recent in
+                        guard small, let viewport=recent.bounds(of:.scrollView) else {return true}
+                        return recent.size.height <= viewport.maxY + 1
+                    } action: { atBottom=$0 }
                     if !small && showHistory { history }
                 }
                 .id(small)
                 .onChange(of:showOlder) {
-                    // On short boards reveal a few older rows and keep the boundary in reach.
-                    if small && showOlder && showHistory && d.query.isEmpty {
+                    // Leave the bottom anchor alone unless the user scrolled up to reach Older.
+                    if small && showOlder && showHistory && !atBottom && d.query.isEmpty {
                         proxy.scrollTo(BoardAnchor.older,anchor:UnitPoint(x:0.5,y:0.25))
                     }
                 }
