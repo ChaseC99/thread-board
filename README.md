@@ -19,6 +19,8 @@ The board opens on first launch. To reopen it, click the overlapping windows ico
 
 ## Using the board
 
+Threads appear newest first by the last message you sent. A group takes the position of its most recently messaged thread. Replies and approval requests update the badges without changing the order.
+
 - Press **⌘F** to search or **⌘R** to refresh the 30 most recent local threads.
 - **⌘-click** threads, then press **⌘G** to group them.
 - Right-click a thread to rename or archive it locally. By default, a new turn brings it back.

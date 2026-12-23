@@ -7,7 +7,10 @@ struct StateFile:Codable,Equatable {
     var restoredAt:[String:Double]?
     var tasks=[String:Entry](),groups=[Folder](),membership=[String:String](),aliases=[String:String](),projects=[String:String](),hidden=Set<String>(),done=[String:String]()
     var expand=true,menu=true,dock=false,resurface=true,notify=false
-    mutating func ingest(_ e:Entry) {
+    mutating func ingest(_ entry:Entry) {
+        var e=entry
+        // A history refresh may predate a live submission, or lack a timestamp.
+        e.notePrompt(tasks[e.id]?.lastPromptAt)
         if resurface,let last=done[e.id],let turn=e.activity?.turn,turn != last,(!last.isEmpty || e.updated > (tasks[e.id]?.updated ?? 0)) {done[e.id]=nil}
         tasks[e.id]=e
     }
@@ -185,14 +188,18 @@ final class Desk:ObservableObject {
     func refresh(_ force:Bool=false,ids:[String]=[]){
         guard !busy else{if force {pendingImport=true};return};busy=true
         let size=limit,reader=feed
+        let legacy = last==nil && ids.isEmpty ? Set(data.tasks.values.filter{$0.lastPromptAt==nil}.map(\.id)) : []
         requests.async {
             let snapshot=try? reader.load(size,force,ids:ids)
+            let found=Set(snapshot?.0.map(\.id) ?? [])
+            let backfill=snapshot == nil ? [:] : reader.promptTimes(for:legacy.subtracting(found))
             DispatchQueue.main.async {
                 self.busy=false
                 guard let (list,count)=snapshot else {self.online=false;reader.close();self.feed=Feed();self.completeLookup(ids,[]);self.pendingImport=false;if self.checking {self.finish("Refresh failed")};return}
                 self.trusted=count; self.online=true;if ids.isEmpty {self.last=Date()}
-                self.completeLookup(ids,Set(list.map(\.id)))
+                self.completeLookup(ids,found)
                 var next=self.data
+                for (id,time) in backfill {next.tasks[id]?.notePrompt(time)}
                 for var entry in list {
                     if entry.activity == nil,let old=next.tasks[entry.id]?.activity, old.time >= entry.updated,["PreModelRequest","UserPromptSubmit","PermissionRequest","Stop","Interrupt"].contains(old.event){entry.activity=old}
                     if let old=next.tasks[entry.id]?.activity,let fresh=entry.activity,
@@ -285,16 +292,18 @@ final class Desk:ObservableObject {
             let group=data.groups.first{$0.id==g}?.name ?? ""
             return q.isEmpty || [title(e),e.title,project(e),group,e.path].contains{$0.localizedCaseInsensitiveContains(q)}
         }
-        let rank=Dictionary(uniqueKeysWithValues:rows.map{($0.id,phase($0).rawValue)})
         func before(_ a:Entry,_ b:Entry)->Bool {
-            (rank[a.id]!, -(a.activity?.time ?? a.updated),a.id)<(rank[b.id]!, -(b.activity?.time ?? b.updated),b.id)
+            let x=a.lastPromptAt ?? 0, y=b.lastPromptAt ?? 0
+            return x==y ? a.id<b.id : x>y
         }
         let map=Dictionary(grouping:rows){data.membership[$0.id] ?? $0.id}
         return map.map{ k,items in
             TaskBlock(group:items.count==1 && menu ? nil:data.groups.first{$0.id==k},items:items.sorted(by:before))
         }.sorted{a,b in
-            let x=older(a), y=older(b)
-            if x != y {return !x}
+            if key != "done" {
+                let x=older(a), y=older(b)
+                if x != y {return !x}
+            }
             return before(a.items[0],b.items[0])
         }
     }

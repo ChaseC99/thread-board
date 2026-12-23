@@ -4,9 +4,18 @@ id=$(uuidgen | tr '[:upper:]' '[:lower:]')
 turn=$(uuidgen)
 out="$dir/$id.json"
 test ! -e "$out"
+trap 'test ! -f "$out" || unlink "$out"' EXIT
+sent=""
 for event in UserPromptSubmit PreModelRequest PermissionRequest PreModelRequest Stop Interrupt; do
-printf '{"hook_event_name":"%s","session_id":"%s","turn_id":"%s","prompt":"excluded","tool_input":"excluded"}' "$event" "$id" "$turn" | "$HOME/Applications/Agent Desk.app/Contents/MacOS/Observe"
-node -e 'let a=require(process.argv[1]);if(a.event!==process.argv[2]||a.turn!==process.argv[3]||Object.keys(a).length!==3||!a.time)process.exit(1)' "$out" "$event" "$turn"
+    printf '{"hook_event_name":"%s","session_id":"%s","turn_id":"%s","prompt":"excluded","tool_input":"excluded"}' "$event" "$id" "$turn" | "${1:-$HOME/Applications/Agent Desk.app/Contents/MacOS/Observe}"
+    sent=$(node -e '
+        const [path,event,turn,sent]=process.argv.slice(1)
+        const a=require(path)
+        const expected={event,turn,time:a.time}
+        if(sent) expected.promptAt=Number(sent)
+        require("assert").deepStrictEqual(a,expected)
+        if(!a.time) process.exit(1)
+        console.log(sent || a.time)
+    ' "$out" "$event" "$turn" "$sent")
 done
 echo "6 observer transitions passed"
-unlink "$out"

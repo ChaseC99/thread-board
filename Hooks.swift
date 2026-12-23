@@ -35,7 +35,7 @@ struct HookSetup:View {
                             d.trusted = -1;d.refresh(true)
                         } catch{d.error=error.localizedDescription}
                     }
-                } message:{Text("Thread Board stores only the latest event, time and turn ID per chat. Codex requires your review before hooks run.")}
+                } message:{Text("Thread Board stores the latest event, its time, the turn ID and the last prompt time per chat. Codex requires your review before hooks run.")}
         }
     }
 }

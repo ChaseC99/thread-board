@@ -2,10 +2,15 @@ import Foundation
 typealias Dict = [String:Any]
 struct Activity:Codable,Equatable {
     var turn:String, event:String, time:Double
+    var promptAt:Double?
 }
 struct Entry:Identifiable,Codable,Equatable {
     var id:String, title:String, path:String, updated:Double
     var activity:Activity?
+    var lastPromptAt:Double?
+    mutating func notePrompt(_ time:Double?) {
+        if let time, time > (lastPromptAt ?? 0) {lastPromptAt=time}
+    }
     func showCheck(at now:Double)->Bool {
         guard let a=activity, status(true,now) == .finished else{return false}
         return now >= a.time && now-a.time < 3600
@@ -23,6 +28,8 @@ struct Entry:Identifiable,Codable,Equatable {
         }
     }
     mutating func accept(_ a:Activity) {
+        // A prompt can arrive after history has already established the final status.
+        notePrompt(a.event=="UserPromptSubmit" ? a.time:a.promptAt)
         if let b=activity {
             if b.turn==a.turn {
                 if ["failed","interrupted","completed"].contains(b.event) {return}
@@ -78,28 +85,51 @@ final class Feed {
     }
     var cache=[String:Entry]()
     var cachedTrust = -1
-    func load(_ limit:Int, _ force:Bool, ids:[String]=[])throws->([Entry],Int) {
-        if !process.isRunning {try start()}
-        var options:Dict=["currentAccountOnly":true,"useStateDbOnly":true,"limit":limit,"sortKey":"updated_at","archived":false,"sourceKinds":["vscode","appServer","cli"]]
+    private func threads(_ limit:Int,ids:[String])throws->[Dict] {
+        var options:Dict=["currentAccountOnly":true,"useStateDbOnly":true,"limit":limit,"sortKey":"recency_at","archived":false,"sourceKinds":["vscode","appServer","cli"]]
         if !ids.isEmpty {options["includedThreadIds"]=ids;options["limit"]=ids.count}
         let r=try request("thread/list",options)
         guard let rows=r["data"] as? [Dict] else {throw Failure.offline}
+        return rows
+    }
+    // Fill in older saved rows without loading their turns or importing more chats.
+    func promptTimes(for ids:Set<String>)->[String:Double] {
+        var times=[String:Double]()
+        var remaining=ids
+        while !remaining.isEmpty {
+            let batch=Array(remaining.prefix(100))
+            guard let rows=try? threads(batch.count,ids:batch) else {break}
+            for row in rows {
+                if let id=row["id"] as? String, let time=row["recencyAt"] as? Double {times[id]=time}
+            }
+            remaining.subtract(batch)
+        }
+        return times
+    }
+    func load(_ limit:Int, _ force:Bool, ids:[String]=[])throws->([Entry],Int) {
+        if !process.isRunning {try start()}
+        let rows=try threads(limit,ids:ids)
         var entries=[Entry]()
         for row in rows {
             guard let id=row["id"] as? String,UUID(uuidString:id) != nil,let path=row["cwd"] as? String,let stamp=row["updatedAt"] as? Double else {continue}
             let title=(row["name"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines)
             let short=String((title ?? "").prefix(100)).components(separatedBy:"\n")[0]
             var e=Entry(id:id,title:short.isEmpty ? "Chat · "+id.suffix(6) : short,path:path,updated:stamp)
+            // Recency includes follow-up messages sent during the same turn.
+            e.lastPromptAt=row["recencyAt"] as? Double
             if let old=cache[id],old.updated==stamp,!force,old.status(true,Date().timeIntervalSince1970) == .finished {
                 e.activity=old.activity
+                e.lastPromptAt=e.lastPromptAt ?? old.lastPromptAt
             } else {
                 do {
                     let result=try request("thread/turns/list",["threadId":id,"limit":1,"itemsView":"notLoaded"])
                     if let t=(result["data"] as? [Dict])?.first,let turn=t["id"] as? String,let status=t["status"] as? String {
                         // A separate server can label an active desktop turn interrupted, without an end time.
                         let end=t["completedAt"] as? Double
+                        let start=t["startedAt"] as? Double
+                        e.lastPromptAt=e.lastPromptAt ?? start
                         let event=(status=="interrupted" && end==nil) ? "unconfirmed":status
-                        e.activity=Activity(turn:turn,event:event,time:end ?? (t["startedAt"] as? Double) ?? stamp)
+                        e.activity=Activity(turn:turn,event:event,time:end ?? start ?? stamp)
                     }
                 } catch Failure.unsupported {}
             }
