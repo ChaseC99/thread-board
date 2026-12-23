@@ -5,6 +5,7 @@ import UserNotifications
 struct SettingsView: View {
     @Bindable var d: Desk
     @State var login = SMAppService.mainApp.status == .enabled
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Form {
@@ -23,6 +24,17 @@ struct SettingsView: View {
                 Toggle("Show in Dock", isOn: $d.data.dock).disabled(!d.data.menu).onChange(of: d.data.dock) {
                     d.settingsChanged?()
                 }
+                LabeledContent("Dark Mode") {
+                    if d.data.darkMode != nil {
+                        Button("Use System") { d.data.darkMode = nil }
+                            .controlSize(.small)
+                            .help("Follow the macOS appearance")
+                    }
+                    Toggle("Dark Mode", isOn: $d.data[darkModeFor: colorScheme])
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+                .onChange(of: d.data.darkMode) { d.settingsChanged?() }
                 Toggle("Expand groups by default", isOn: $d.data.expand)
                 Toggle("Restore archived tasks on a new turn", isOn: $d.data.resurface)
                 Toggle("Notify when approval is requested", isOn: $d.data.notify).onChange(of: d.data.notify) {

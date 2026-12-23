@@ -63,6 +63,7 @@ import UserNotifications
     @objc func refreshHistory(){if !d.checking {d.manualRefresh()}}
     @objc func settings(){d.selected="settings";show()}
     func configure(){
+        NSApp.appearance = d.data.darkMode.flatMap { NSAppearance(named: $0 ? .darkAqua : .aqua) }
         NSApp.setActivationPolicy(d.data.dock || !d.data.menu ? .regular:.accessory)
         if d.data.menu,item == nil {
             item=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)

@@ -37,6 +37,7 @@ The [project dock](docs/guide.md#project-dock) below the app shortcuts shows up 
 
 In **Settings → Projects**, click the pin beside a project to keep it at the front of the dock. Pinned projects appear in the order you pin them. The dock fills the remaining spaces with your most recently messaged projects, sorted alphabetically by display name. Click the project icon, name, or pencil to open the same editor.
 
+- In **Settings → General**, turn **Dark Mode** on or off for the board and menu bar panel. Choose **Use System** to return to the default macOS appearance.
 - Press **⌘F** to search or **⌘R** to refresh the 30 most recent local threads.
 - **⌘-click** threads, then press **⌘G** to group them.
 - To archive locally, select one or more threads and press **⌘Delete** or drop them on **Older** or in the blank space on its side of the list. You can also drop them on **Archive** in the sidebar.

@@ -23,6 +23,24 @@ final class BoardTests {
         try? FileManager.default.removeItem(at: root)
     }
 
+    @Test func darkModeFollowsSystemUntilOverridden() {
+        board.data.ingest(other)
+        let saved = Desk(support: root)
+        #expect(saved.data.darkMode == nil)
+        #expect(saved.data[darkModeFor: .dark])
+        #expect(!saved.data[darkModeFor: .light])
+
+        saved.data[darkModeFor: .light] = true
+        let dark = Desk(support: root)
+        #expect(dark.data[darkModeFor: .light])
+        dark.data[darkModeFor: .dark] = false
+        let light = Desk(support: root)
+        #expect(!light.data[darkModeFor: .dark])
+
+        light.data.darkMode = nil
+        #expect(Desk(support: root).data == board.data)
+    }
+
     @Test func projectFolders() {
         let codexRoot = URL.documentsDirectory.appendingPathComponent("Codex").path
         func chat(_ path: String) -> Entry {

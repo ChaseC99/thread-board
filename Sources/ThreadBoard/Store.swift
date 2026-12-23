@@ -25,6 +25,11 @@ struct StateFile:Codable,Equatable {
     var openedTurns:[String:String]?
     var tasks=[String:Entry](),groups=[Folder](),membership=[String:String](),aliases=[String:String](),projects=[String:String](),hidden=Set<String>(),done=[String:String]()
     var expand=true,menu=true,dock=false,resurface=true,notify=false
+    var darkMode: Bool? // Follow macOS until the user chooses an appearance.
+    subscript(darkModeFor scheme: ColorScheme) -> Bool {
+        get { darkMode ?? (scheme == .dark) }
+        set { darkMode = newValue }
+    }
     var projectPins: [String] { pinnedProjects ?? [] }
     func canPin(_ project: ProjectShortcut) -> Bool {
         project.path.hasPrefix("/") && !hidden.contains(project.key) && projectPins.count < ProjectShortcut.limit
