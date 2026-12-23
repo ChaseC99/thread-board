@@ -35,7 +35,7 @@ With **Older** collapsed, spare space on the narrow board shows [activity cards]
 
 The [project dock](docs/guide.md#project-dock) below the app shortcuts shows up to six projects. Click a project to start a Codex chat in its folder. Right-click a project to edit its display name, icon, or monochrome badge.
 
-In **Settings → Projects**, click the pin beside a project to keep it at the front of the dock. Pinned projects appear in the order you pin them. Recent projects fill the remaining spaces. Click the project icon, name, or pencil to open the same editor.
+In **Settings → Projects**, click the pin beside a project to keep it at the front of the dock. Pinned projects appear in the order you pin them. The dock fills the remaining spaces with your most recently messaged projects, sorted alphabetically by display name. Click the project icon, name, or pencil to open the same editor.
 
 - Press **⌘F** to search or **⌘R** to refresh the 30 most recent local threads.
 - **⌘-click** threads, then press **⌘G** to group them.

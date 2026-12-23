@@ -55,12 +55,12 @@ struct ProjectDock: View {
                 }
                 .buttonStyle(.plain)
                 .offset(x: 14)
-                .help(more ? "Show newest projects" : "Show more projects")
-                .accessibilityLabel(more ? "Show newest projects" : "Show more projects")
+                .help(more ? "Show previous projects" : "Show more projects")
+                .accessibilityLabel(more ? "Show previous projects" : "Show more projects")
             }
         }
         .onChange(of: paged) { more = false }
-        .onChange(of: projects.first?.id) { more = false }
+        .onChange(of: projects.first?.key) { more = false }
     }
 }
 

@@ -60,13 +60,25 @@ final class BoardTests {
         board.data.projects["five"] = "Five"
         board.archive(["/work/three"])
         let shortcuts = board.data.recentProjects
-        #expect(shortcuts.map(\.name) == ["Five", "four", "three", "two", "one", "six"])
+        #expect(shortcuts.map(\.name) == ["Five", "four", "one", "six", "three", "two"])
         #expect(shortcuts.first?.path == "/other/five")
         first.accept(.init(turn: "follow-up", event: "UserPromptSubmit", time: 10))
         board.ingest([first])
-        #expect(board.data.recentProjects.map(\.name) == ["one", "Five", "four", "three", "two", "six"])
+        #expect(board.data.recentProjects == shortcuts)
+        board.ingest([chat("/work/old", 11)])
+        #expect(board.data.recentProjects.map(\.name) == ["Five", "four", "old", "one", "three", "two"])
         board.data.hidden.formUnion(["one", "two", "four", "five", "six", "old", "older", "oldest"])
         #expect(board.data.recentProjects.map(\.name) == ["three"])
+    }
+
+    @Test func recentProjectsSortByDisplayNameWithStableTies() {
+        board.data.projects = ["alpha": "Shared", "beta": "Shared", "gamma": "First"]
+        for (index, key) in ["alpha", "beta", "gamma"].enumerated() {
+            board.data.ingest(Entry(id: key, title: "Chat", path: "/work/\(key)", updated: Double(index)))
+        }
+        #expect(board.data.recentProjects.map(\.key) == ["gamma", "alpha", "beta"])
+        board.data.ingest(Entry(id: "alpha", title: "Chat", path: "/work/alpha", updated: 4, lastPromptAt: 4))
+        #expect(board.data.recentProjects.map(\.key) == ["gamma", "alpha", "beta"])
     }
 
     @Test func pinnedProjectsLeadTheDock() throws {
@@ -79,20 +91,20 @@ final class BoardTests {
         board.data.togglePin(settings[1])
         board.data.togglePin(settings[0])
         board.data.togglePin(settings[5])
-        #expect(board.data.recentProjects.map(\.key) == ["app-2", "app-1", "app-6", "app-7", "app-5", "app-4"])
+        #expect(board.data.recentProjects.map(\.key) == ["app-2", "app-1", "app-6", "app-4", "app-5", "app-7"])
         #expect(board.blocks().map(\.id) == threads)
         #expect(board.data.hidden.isEmpty)
         board.data.renameProject(settings[1], to: "Two")
         board.data.ingest(Entry(id: "new", title: "Checkout", path: "/other/app-1", updated: 9))
         let saved = Desk(support: root)
-        #expect(saved.data.recentProjects.map(\.name) == ["Two", "app-1", "app-6", "app-7", "app-5", "app-4"])
+        #expect(saved.data.recentProjects.map(\.name) == ["Two", "app-1", "app-6", "app-4", "app-5", "app-7"])
         #expect(saved.data.recentProjects[1].path == "/other/app-1")
         saved.data.togglePin(settings[1])
-        #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-6", "app-7", "app-5", "app-4", "app-3"])
+        #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-6", "app-3", "app-4", "app-5", "app-7"])
         saved.data.togglePin(settings[5])
         saved.data.togglePin(settings[0])
         #expect(Desk(support: root).data.projectPins.isEmpty)
-        #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-7", "app-6", "app-5", "app-4", "app-3"])
+        #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-3", "app-4", "app-5", "app-6", "app-7"])
     }
 
     @Test func dockAllowsSixPins() {
@@ -130,7 +142,7 @@ final class BoardTests {
         #expect(restored.data.hidden.contains(hidden.key))
         #expect(restored.data.settingsProjects.last?.name == "QR Me (Web)")
         restored.data.hidden.remove(hidden.key)
-        let dock = try #require(restored.data.recentProjects.first)
+        let dock = try #require(restored.data.recentProjects.last)
         #expect(dock == restored.data.settingsProjects.last)
         #expect(restored.data[iconFor: dock].badge == .symbol(.web))
         restored.data[iconFor: dock].overlay = .none

@@ -69,7 +69,12 @@ struct StateFile:Codable,Equatable {
             }
         }
         guard recentOnly else { return shortcuts }
-        return Array((pins.compactMap { pinned[$0] } + shortcuts).prefix(ProjectShortcut.limit))
+        let visiblePins = pins.compactMap { pinned[$0] }.prefix(ProjectShortcut.limit)
+        let recent = shortcuts.prefix(ProjectShortcut.limit - visiblePins.count).sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.key < $1.key : order == .orderedAscending
+        }
+        return Array(visiblePins) + recent
     }
     mutating func renameProject(_ project: ProjectShortcut, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -50,7 +50,9 @@ Thread Board treats chats whose working directory matches `~/Documents/Codex/YYY
 
 With **Older** collapsed, the narrow board shows up to six projects below the app shortcuts when space permits. If only one row fits, use the arrow to switch between groups of three. Projects with the same folder name share a tile that opens the most recently used checkout.
 
-In **Settings → Projects**, click the pin beside any project to keep it in the dock. Pins appear first in the order you added them, followed by your most recently messaged projects. Click a filled pin to return a project to normal recency ordering. Pinning and unpinning leave the thread list unchanged. If you hid a project in an earlier version, click **Show** to make it visible again.
+In **Settings → Projects**, click the pin beside any project to keep it in the dock. Pins appear first in the order you added them. The dock fills the remaining spaces with your most recently messaged projects, sorted alphabetically by display name. Sending a message in a project already in the dock leaves its tile in place.
+
+Click a filled pin to unpin a project. Pinning and unpinning leave the thread list unchanged. If you hid a project in an earlier version, click **Show** to make it visible again.
 
 Click a tile to start a chat in that project. Thread Board passes the project path directly to Codex without checking or scanning the folder. To start a chat without a project, press [**⌘⌥O** in Codex](https://learn.chatgpt.com/docs/reference/commands).
 
