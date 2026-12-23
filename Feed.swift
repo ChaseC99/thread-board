@@ -170,16 +170,30 @@ struct UsageWindow:Identifiable {
     var remaining:Int
     var reset:Date?
     var minutes:Int?
+    var limitLabel: String {
+        switch minutes {
+        case 10080: "Weekly limit"
+        case 1440: "Daily limit"
+        case let n? where n > 0: n.isMultiple(of: 60) ? "\(n / 60)-hour limit" : "\(n)-min limit"
+        default: "Usage limit"
+        }
+    }
     func elapsed(_ date:Date)->Double? {
         guard let reset,let minutes,minutes>0 else{return nil}
         return min(1,max(0,1-reset.timeIntervalSince(date)/(60*Double(minutes))))
     }
+    func timeUntilReset(at date: Date) -> String? {
+        guard let reset, reset > date else { return nil }
+        let minutes = Int(reset.timeIntervalSince(date) / 60)
+        let hours = minutes / 60
+        if hours >= 24 { return "\(hours / 24)d \(hours % 24)h" }
+        if hours > 0 { return "\(hours)h \(minutes % 60)m" }
+        return minutes > 0 ? "\(minutes)m" : "<1m"
+    }
     func countdown(_ date:Date)->String {
-        guard let reset else{return "\(remaining)% remaining"}
-        let seconds=reset.timeIntervalSince(date)
-        if seconds<=0 {return "Refreshing usage…"}
-        let h=Int(seconds/3600)
-        return "\(remaining)% remaining, resets in \(h/24)d \(h%24)h"
+        guard reset != nil else{return "\(remaining)% remaining"}
+        guard let time = timeUntilReset(at: date) else { return "Refreshing usage…" }
+        return "\(remaining)% remaining, resets in \(time)"
     }
     static func parse(_ response:Dict)->[UsageWindow]{
         guard let limits=(response["rateLimitsByLimitId"] as? [String:Dict])?["codex"] ?? response["rateLimits"] as? Dict else{return []}

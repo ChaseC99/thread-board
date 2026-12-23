@@ -511,17 +511,12 @@ struct UsageButton:View {
             }
             .overlay(alignment:.bottomTrailing){
                 if hover || pinned {
-                    UsageDetail(d:d,window:window,date:date,full:pinned)
-                        .background(.regularMaterial,in:RoundedRectangle(cornerRadius:11))
-                        .clipShape(RoundedRectangle(cornerRadius:11))
-                        .overlay(RoundedRectangle(cornerRadius:11).strokeBorder(.primary.opacity(0.12)))
-                        .shadow(color:.black.opacity(0.18),radius:6,y:2)
+                    UsageDetail(window: window, date: date, full: pinned, busy: d.usageBusy, allowed: d.usageAllowed)
                         .offset(y:-34)
                         .allowsHitTesting(pinned)
                         .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:pinned)
             .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:hover || pinned)
             .background {
                 if pinned { UsageDismissal { pinned=false; hover=false } }
@@ -561,30 +556,111 @@ private struct UsageDismissal:NSViewRepresentable {
     }
 }
 
-struct UsageDetail:View {
-    @ObservedObject var d:Desk
-    let window:UsageWindow?
-    let date:Date
-    let full:Bool
-    var body:some View {
-        VStack(alignment:.leading,spacing:7) {
-            if full {
-                VStack(alignment:.leading,spacing:7) {
-                    Text("Codex Usage").font(.headline)
-                    if let w=window {
-                        ProgressView(value:Double(w.remaining),total:100).progressViewStyle(.linear)
-                        if let date=w.reset {
-                            Text("Resets on \(date.formatted(date:.abbreviated,time:.omitted)) at \(date.formatted(date:.omitted,time:.shortened))").foregroundStyle(.secondary)
+private struct UsageDetail: View {
+    let window: UsageWindow?
+    let date: Date
+    let full: Bool
+    let busy: Bool
+    let allowed: Bool?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    // The percentage leads on expansion. Let the countdown slide clear before collapsing.
+    private var panelAnimation: Animation? {
+        guard !reduceMotion else { return nil }
+        let spring = Animation.spring(duration: 0.28, bounce: 0.22)
+        return full ? spring : spring.delay(0.05)
+    }
+
+    private var countdownAnimation: Animation? {
+        guard !reduceMotion else { return nil }
+        let spring = Animation.snappy(duration: 0.24)
+        return full ? spring.delay(0.04) : spring
+    }
+
+    private var labelTransition: AnyTransition {
+        reduceMotion ? .identity : .asymmetric(
+            insertion: .opacity.animation(.easeOut(duration: 0.08).delay(0.16)),
+            removal: .opacity.animation(.easeOut(duration: 0.04))
+        )
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: full ? 11 : 10)
+        let layout = full
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0))
+        VStack(alignment: .leading, spacing: 10) {
+            if let window, window.reset.map({ $0 > date }) ?? true {
+                let time = window.timeUntilReset(at: date)
+                layout {
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        Text("\(window.remaining)%")
+                            .font(.system(size: full ? 18 : 12, weight: full ? .semibold : .bold))
+                            .monospacedDigit()
+                        Text("remaining")
+                            .font(.system(size: full ? 13 : 12, weight: .medium))
+                            .padding(.leading, full ? 5 : 3)
+                        if full {
+                            Spacer(minLength: 4)
+                            Text(window.limitLabel).opacity(0.7).transition(labelTransition)
                         }
-                        if d.usageAllowed==false {Text("Included usage is unavailable.").foregroundStyle(.orange)}
                     }
-                }.transition(.opacity)
-            }
-            if let w=window {
-                Text(w.countdown(date)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+                    .geometryGroup()
+                    if full {
+                        UsageBar(remaining: window.remaining).transition(labelTransition)
+                    } else if time != nil {
+                        Text("·").bold().opacity(0.46).padding(.horizontal, 6)
+                            .accessibilityHidden(true).transition(labelTransition)
+                    }
+                    if let reset = window.reset, let time {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("Resets in \(time)")
+                                .monospacedDigit().fontWeight(full ? .medium : .regular)
+                                .opacity(full ? 1 : 0.72)
+                                .geometryGroup()
+                                .animation(countdownAnimation, value: full)
+                            if full {
+                                Spacer(minLength: 0)
+                                Text("\(reset, format: .dateTime.month(.abbreviated).day()), \(reset, format: .dateTime.hour().minute())")
+                                    .opacity(0.7).transition(labelTransition)
+                            }
+                        }
+                    }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            } else if window != nil {
+                Text("Refreshing usage…")
             } else {
-                Text(d.usageBusy ? "Checking usage…":"Usage unavailable")
+                Text(busy ? "Checking usage…" : "Usage unavailable")
             }
-        }.font(.callout).foregroundStyle(Color(nsColor:.labelColor)).padding(.horizontal,12).padding(.vertical,9).frame(width:252,alignment:.leading).fixedSize()
+            if full && allowed == false {
+                Text("Included usage is unavailable.").foregroundStyle(.orange).transition(labelTransition)
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Color(nsColor: .labelColor))
+        .padding(.horizontal, 12)
+        .padding(.vertical, full ? 11 : 7)
+        .frame(width: full ? 252 : nil, alignment: .leading)
+        .fixedSize()
+        .background(.regularMaterial, in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(.primary.opacity(0.12)))
+        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+        .animation(panelAnimation, value: full)
+    }
+}
+
+private struct UsageBar: View {
+    let remaining: Int
+
+    var body: some View {
+        GeometryReader { geometry in
+            Capsule().fill(.primary.opacity(0.11))
+            Capsule().fill(.tint).frame(width: geometry.size.width * CGFloat(remaining) / 100)
+        }
+        .frame(height: 6)
+        .accessibilityHidden(true)
     }
 }
