@@ -109,14 +109,16 @@ struct Actions:View {
     }
 }
 private struct TaskScrollView<Content:View>:View {
+    var newestLast = false
     @ViewBuilder let content:()->Content
     var body:some View {
         GeometryReader{viewport in
             ScrollView {
-                // Let Older fill the unused viewport, while long lists still scroll.
+                // Older fills the spare space on the history side of the list.
                 VStack(spacing:0){content()}
-                    .frame(minHeight:viewport.size.height,alignment:.top)
+                    .frame(minHeight:viewport.size.height,alignment:newestLast ? .bottom : .top)
             }
+            .defaultScrollAnchor(newestLast ? .bottom : nil)
         }
     }
 }
@@ -156,20 +158,25 @@ private struct RecentSection<Content:View>:View {
         .onDrop(of:enabled ? [TaskDrop.restorable]:[],delegate:TaskDrop(targeted:$targeted,perform:restore))
     }
 }
+private enum BoardAnchor { case older, recent }
+
 private struct OlderSection<Content:View>:View {
     let count:Int
     @Binding var expanded:Bool
     let compact:Bool
     var inset:CGFloat=0
+    var aboveRecent = false
     let archive:(Set<String>)->Void
     @ViewBuilder let content:()->Content
     @State private var targeted=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View {
+        let direction = aboveRecent ? "chevron.up" : "chevron.down"
         LazyVStack(spacing:compact ? 0:1){
+            if aboveRecent && expanded {content()}
             Button{expanded.toggle()}label:{
                 HStack(spacing:6){
-                    Image(systemName:targeted ? "archivebox.fill" : (expanded ? "chevron.down":"chevron.right"))
+                    Image(systemName:targeted ? "archivebox.fill" : (expanded ? direction : "chevron.right"))
                         .font(.caption.bold()).frame(width:12).accessibilityHidden(true)
                     Text("Older").fontWeight(.semibold)
                     Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
@@ -177,12 +184,14 @@ private struct OlderSection<Content:View>:View {
                 }.font(.callout).foregroundStyle(targeted ? Color.primary:Color.secondary)
                     .padding(.horizontal,9).frame(height:compact ? 28:34).contentShape(Rectangle())
                     .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:targeted)
-            }.buttonStyle(.plain).help("Archived threads and chats inactive for an hour. Drop here or anywhere below to archive.")
-                .accessibilityHint("Drop here or below to archive threads.")
-            if expanded {content()}
+            }.buttonStyle(.plain)
+                .help(aboveRecent ? "Archived threads and chats inactive for an hour. Drop here or above to archive." : "Archived threads and chats inactive for an hour. Drop here or below to archive.")
+                .accessibilityHint(aboveRecent ? "Drop here or above to archive threads." : "Drop here or below to archive threads.")
+                .id(BoardAnchor.older)
+            if !aboveRecent && expanded {content()}
         }
-        .padding(.horizontal,inset).padding(.bottom,compact ? 0:6)
-        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+        .padding(.horizontal,inset).padding(aboveRecent ? .top : .bottom,compact ? 0:6)
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:aboveRecent ? .bottom : .top)
         .contentShape(Rectangle())
         .overlay{DropOutline(targeted:targeted,compact:compact,inset:inset)}
         .onDrop(of:[TaskDrop.current],delegate:TaskDrop(targeted:$targeted,perform:archive))
@@ -343,12 +352,48 @@ struct SettingsPane:View {
     }
 }
 
+private struct BarSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 16))
+            .frame(width: 26, height: 26)
+            .contentShape(Rectangle())
+    }
+}
+
+private struct SettingsButton: View {
+    @ObservedObject var d: Desk
+
+    var body: some View {
+        Button { d.selected = "settings" } label: {
+            BarSymbol(name: "gearshape")
+        }
+        .buttonStyle(.plain).help("Settings (⌘,)").accessibilityLabel("Settings")
+    }
+}
+
+private struct NewGroupButton: View {
+    @ObservedObject var d: Desk
+
+    var body: some View {
+        Button { d.group(d.selection) } label: {
+            BarSymbol(name: "folder.badge.plus")
+        }
+        .buttonStyle(.plain)
+        .help(d.selection.isEmpty ? "New Group" : "Group selection (⌘G)")
+        .accessibilityLabel(d.selection.isEmpty ? "New Group" : "Group selection")
+    }
+}
+
 struct MainView:View {
     @ObservedObject var d:Desk
     @State private var flip=Set<String>()
     @State private var hover:String?
     @State private var anchor:String?
     @State private var showOlder=false
+    @State private var carousel = Carousel()
     @FocusState private var searching:Bool
     var title:String {["all":"All Tasks","done":"Archive","loose":"Ungrouped","settings":"Settings"][d.selected] ?? d.data.groups.first{$0.id==d.selected}?.name ?? "Tasks"}
     func expanded(_ id:String)->Bool {d.data.expand != flip.contains(id)}
@@ -398,8 +443,6 @@ struct MainView:View {
             Divider()
             ForEach(d.data.groups){g in Button(g.name,systemImage:"folder"){d.selected=g.id}}
             Button("New Group…",systemImage:"plus"){d.group([])}
-            Divider()
-            Button("Settings",systemImage:"gearshape"){d.selected="settings"}
         }label:{HStack(spacing:5){Text(title).font(.headline).lineLimit(1);Image(systemName:"chevron.down").font(.caption)}}
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal:false,vertical:true)
     }
@@ -419,18 +462,16 @@ struct MainView:View {
                 if d.selected != "settings" {
                     if !small {search.frame(maxWidth:216)}
                     if !d.selection.isEmpty {Text("\(d.selection.count) selected").font(.caption).foregroundStyle(.secondary)}
-                    Button{d.group(d.selection)}label:{
-                        Image(systemName:"folder.badge.plus").font(.system(size:16)).frame(width:26,height:26).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help(d.selection.isEmpty ? "New Group":"Group selection (⌘G)").accessibilityLabel("New Group")
+                    if small { SettingsButton(d: d) } else { NewGroupButton(d: d) }
                 } else if small {Button("Done"){d.selected="all"}}
             }
             if small && d.selected != "settings"{search}
         }.padding(.horizontal,small ? 10:16).padding(.vertical,small ? 8:11)
     }
-    func activate(_ e:Entry){
+    func activate(_ e:Entry,small:Bool){
         let mods=NSEvent.modifierFlags
         if mods.contains(.shift),let a=anchor {
-            let ids=d.blocks().filter{showOlder || d.selected=="done" || !$0.archived}.flatMap{b in b.group==nil || expanded(b.id) ? b.items.map(\.id):[]}
+            let ids=d.blocks(newestLast:small).filter{showOlder || d.selected=="done" || !$0.archived}.flatMap{b in b.group==nil || expanded(b.id) ? b.items.map(\.id):[]}
             if let i=ids.firstIndex(of:a),let j=ids.firstIndex(of:e.id){d.selection=Set(ids[min(i,j)...max(i,j)]);return}
         }
         if mods.contains(.command) || mods.contains(.shift){
@@ -452,7 +493,7 @@ struct MainView:View {
     func row(_ e:Entry,_ small:Bool,_ b:TaskBlock)->some View {
         let phase=d.phase(e)
         return HStack(spacing:0){
-            Button{activate(e)}label:{
+            Button{activate(e,small:small)}label:{
                 HStack(spacing:small ? 7:11){
                     VStack(alignment:.leading,spacing:2){
                         Text(d.title(e)).font(.body.weight(.medium)).lineLimit(1).truncationMode(.tail)
@@ -500,28 +541,66 @@ struct MainView:View {
         else if let e=b.items.first {row(e,small,b)}
     }
     func tasks(_ small:Bool)->some View {
-        let blocks=d.blocks()
+        let blocks=d.blocks(newestLast:small)
         let current=d.selected=="done" ? blocks:blocks.filter{!$0.archived}
         let aged=blocks.filter(\.archived)
         let olderCount=aged.reduce(0){$0+$1.items.count}
         let canRestore=d.selected != "done" && showOlder && aged.contains{block in block.items.contains{d.canDragBack($0.id,at:d.now)}}
         let inset:CGFloat=small ? 6:12
+        let showHistory = d.selected != "done" && !blocks.isEmpty
+        let history = OlderSection(count:olderCount,expanded:$showOlder,compact:false,inset:inset,aboveRecent:small,archive:d.archive){
+            ForEach(aged){b in taskBlock(b,small)}
+        }
         return VStack(spacing:0){
-            TaskScrollView {
-                RecentSection(enabled:canRestore,empty:current.isEmpty,compact:false,inset:inset,restore:{d.dragBack($0)}){
-                    LazyVStack(spacing:1){
-                        ForEach(current){b in taskBlock(b,small)}
-                    }.padding(.horizontal,inset).padding(.top,6).padding(.bottom,d.selected=="done" ? 6:0)
+            ScrollViewReader { proxy in
+                TaskScrollView(newestLast:small) {
+                    if small && showHistory {
+                        history.overlay {
+                            if !showOlder && d.boardVisible {
+                                // The collapsed header flexes to fill unused space.
+                                // Its overlay never pushes a recent row offscreen.
+                                BoardExtras(d: d, carousel: $carousel).padding(.bottom, 40)
+                            }
+                        }
+                    }
+                    RecentSection(enabled:canRestore,empty:current.isEmpty,compact:false,inset:inset,restore:{d.dragBack($0)}){
+                        LazyVStack(spacing:1){
+                            ForEach(current){b in taskBlock(b,small)}
+                        }
+                        .padding(.horizontal,inset)
+                        .padding(.top,small && showHistory ? 0:6)
+                        .padding(.bottom,!small && showHistory ? 0:6)
+                    }
+                    .id(BoardAnchor.recent)
+                    if !small && showHistory { history }
                 }
-                if d.selected != "done" && !blocks.isEmpty {
-                    OlderSection(count:olderCount,expanded:$showOlder,compact:false,inset:inset,archive:d.archive){
-                        ForEach(aged){b in taskBlock(b,small)}
+                .id(small)
+                .onChange(of:showOlder) {
+                    // On short boards reveal a few older rows and keep the boundary in reach.
+                    if small && showOlder && showHistory && d.query.isEmpty {
+                        proxy.scrollTo(BoardAnchor.older,anchor:UnitPoint(x:0.5,y:0.25))
                     }
                 }
+                .onChange(of:current.last?.items.last?.lastPromptAt) { previous, latest in
+                    guard small, showHistory, !showOlder, d.query.isEmpty,
+                          (latest ?? 0) > (previous ?? 0) else {return}
+                    proxy.scrollTo(BoardAnchor.recent,anchor:.bottom)
+                }
             }.id(d.selected)
-            .overlay{if blocks.isEmpty {ContentUnavailableView(d.query.isEmpty ? "No tasks":"No matches",systemImage:"tray")}}
+            .overlay {
+                if blocks.isEmpty {
+                    VStack(spacing: 0) {
+                        if small && d.boardVisible && !showOlder && d.selected != "done" && d.query.isEmpty {
+                            BoardExtras(d: d, carousel: $carousel)
+                        }
+                        ContentUnavailableView(d.query.isEmpty ? "No tasks":"No matches",systemImage:"tray")
+                            .frame(maxHeight: small && !showOlder && d.selected != "done" ? 145 : .infinity)
+                    }
+                }
+            }
             Divider()
             HStack(spacing:5) {
+                if small { UsageButton(d:d, leading:true) }
                 Button{d.manualRefresh()}label:{
                         ZStack{
                             if d.checking {ProgressView().controlSize(.small)}
@@ -532,7 +611,7 @@ struct MainView:View {
                 Spacer(minLength:2)
                 if d.trusted<5 {Button("Hooks"){d.selected="settings"}.buttonStyle(.link)}
                 if !small {Text("\(blocks.reduce(0){$0+$1.items.count}) tasks").lineLimit(1)}
-                UsageButton(d:d)
+                if small { NewGroupButton(d: d).foregroundStyle(.primary) } else { UsageButton(d:d) }
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal,11).padding(.vertical,5).zIndex(1)
         }
     }
@@ -562,6 +641,7 @@ struct MainView:View {
 
 struct UsageButton:View {
     @ObservedObject var d:Desk
+    var leading=false
     @State private var hover=false
     @State private var pinned=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -594,7 +674,7 @@ struct UsageButton:View {
                 hover=over
                 if over {d.checkUsage()}
             }
-            .overlay(alignment:.bottomTrailing){
+            .overlay(alignment:leading ? .bottomLeading : .bottomTrailing){
                 if hover || pinned {
                     UsageDetail(window: window, date: date, full: pinned, busy: d.usageBusy, allowed: d.usageAllowed)
                         .offset(y:-34)

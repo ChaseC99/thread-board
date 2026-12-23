@@ -23,7 +23,7 @@ cat > "$out/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 swiftc -target "$target" Observer.swift -o "$out/MacOS/Observe"
-swiftc -target "$target" Feed.swift Store.swift Views.swift Hooks.swift main.swift -o "$out/MacOS/ThreadBoard"
+swiftc -target "$target" Feed.swift Store.swift Activity.swift Dashboard.swift Views.swift Hooks.swift main.swift -o "$out/MacOS/ThreadBoard"
 cp Desk.icns Icons/OperatorTemplate.svg "$out/Resources/"
 codesign --force --sign - "$out/MacOS/Observe"
 codesign --force --sign - "build/Thread Board.app"

@@ -124,7 +124,7 @@ final class Feed {
         var data=try JSONSerialization.data(withJSONObject:obj);data.append(10)
         try input.fileHandleForWriting.write(contentsOf:data)
     }
-    private func response(_ method:String,_ params:Dict)throws->Data {
+    func response(_ method:String,_ params:Dict)throws->Data {
         struct ResponseID:Decodable {let id:Int}
         serial+=1
         let timeout=DispatchWorkItem { [weak self] in if let p=self?.process,p.isRunning {p.terminate()} }
@@ -178,7 +178,8 @@ final class Feed {
     }
     var cache=[String:Entry]()
     var cachedTrust = -1
-    private func threads(_ limit:Int,ids:[String])throws->[Dict] {
+    var messageCache = [String:DailyMessages]()
+    func threads(_ limit:Int,ids:[String])throws->[Dict] {
         var options:Dict=["currentAccountOnly":true,"useStateDbOnly":true,"limit":limit,"sortKey":"recency_at","archived":false,"sourceKinds":["vscode","appServer","cli"]]
         if !ids.isEmpty {options["includedThreadIds"]=ids;options["limit"]=ids.count}
         let r=try request("thread/list",options)

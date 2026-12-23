@@ -39,6 +39,14 @@ Thread titles, project paths, groups, settings, event records, and the last turn
 
 Thread Board treats chats whose working directory matches `~/Documents/Codex/YYYY-MM-DD/<folder>` as chats without a project. They appear without a subtitle, and their folders stay out of project settings.
 
+### Activity cards
+
+The narrow board uses the space above **Older** while it is collapsed. The carousel and shortcuts disappear when you expand history. The cards keep their data and current selection in memory. They add no files or settings.
+
+- **Today** counts user messages and distinct chats since local midnight in the 30 most recent local chats on the current account. **Messages by project** shows the same activity by project. Both respect hidden projects and display names. The board reads up to 60 turns per chat and skips message content. A partial label indicates an incomplete read.
+- **Weekly plan** uses the current Codex percentage and reset time. When available, the graph uses weekly readings with the same reset from the last 4 MiB of each of up to 30 recent local session files. Gaps mark periods without readings. If the local format changes or history is unavailable, the card still shows the current allowance.
+- **Token activity** uses daily account totals and streaks supplied by Codex. Hover over a day to see its token count. The heatmap covers the current week and 16 preceding weeks. It can include activity outside this board.
+
 ## Update or remove
 
 Quit Thread Board before repeating the install steps. Keep the install path and data folder to preserve hooks and settings.
@@ -50,7 +58,7 @@ Before moving or uninstalling the app, use **Settings → Remove Hooks…**. If 
 Run the panel layout checks with `bash test/layout.sh`. The model and integration checks below also query local history and usage, so they need a signed-in account with at least one local thread.
 
 ```sh
-swiftc Feed.swift Store.swift Hooks.swift test/main.swift -o test/check
+swiftc Feed.swift Store.swift Activity.swift Hooks.swift test/main.swift -o test/check
 test/check
 ```
 

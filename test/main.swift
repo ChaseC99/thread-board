@@ -1,6 +1,59 @@
 import Foundation
 var checks=0
 func check(_ ok:Bool,_ name:String){precondition(ok,name);checks+=1}
+do {
+    let start = Date(timeIntervalSince1970: 86400)
+    var carousel = Carousel()
+    check(carousel.page.shifted(-1) == .tokens && ActivityPage.tokens.shifted(1) == .today, "carousel wraps both ways")
+    carousel.select(.weekly, at: start)
+    carousel.pause(true, at: start.addingTimeInterval(25))
+    carousel.pause(false, at: start.addingTimeInterval(125))
+    check(carousel.deadline.timeIntervalSince(start) == 3700, "hover preserves remaining hour")
+    carousel.pause(true, at: start)
+    carousel.select(.tokens, at: start.addingTimeInterval(10))
+    carousel.pause(false, at: start.addingTimeInterval(20))
+    check(carousel.deadline.timeIntervalSince(start) == 3620, "manual navigation restarts hour after hover")
+
+    let now = start.addingTimeInterval(3600)
+    let fixture = #"""
+    {"data":[{"startedAt":86370,"items":[
+      {"type":"userMessage","id":"a","startedAtMs":86370000},
+      {"type":"agentMessage","id":"b","startedAtMs":86401000},
+      {"type":"userMessage","id":"c","clientId":"1","startedAtMs":86400000},
+      {"type":"userMessage","id":"d","clientId":"1","startedAtMs":86400000},
+      {"type":"userMessage","id":"e","startedAtMs":90000000},
+      {"type":"userMessage","id":"f","startedAtMs":90001000}
+    ]}],"nextCursor":"previous"}
+    """#
+    var chat = DailyMessages(midnight: start, recency: 90000)
+    let page = try JSONDecoder().decode(MessagePage.self, from: Data(fixture.utf8))
+    check(chat.consume(page, through: now) == nil && chat.times.count == 2, "count follow-ups across midnight and ignore duplicates")
+    var activity = DailyActivity(midnight: start)
+    activity.add(chat, project: "First")
+    activity.add(chat, project: "Duplicate")
+    check(activity.chats == 1 && activity.totals(through: now).first == 1 && activity.totals(through: now).last == 1, "shared chat and day endpoints")
+    for index in 2...6 {
+        let message = DailyMessages(midnight: start, recency: 90000, times: ["extra-\(index)": now])
+        activity.add(message, project: String(index))
+    }
+    let lanes = activity.lanes(through: now)
+    check(lanes.count == 4 && lanes.first?.count == 2 && lanes.last?.count == 3, "combine smaller projects")
+    check(lanes.map(\.count).reduce(0,+) == activity.totals(through: now).reduce(0,+), "project and day totals agree")
+
+    let usage = TokenActivity(summary: nil, dailyUsageBuckets: [.init(startDate:"1970-01-02", tokens:123)])
+    let days = usage.heatmap(through: now, timeZone: TimeZone(secondsFromGMT:0)!)
+    check(days.count == 117 && days.last?.intensity == 1 && days.first?.tokens == 0, "heatmap runs from Monday through today")
+    check(usage.heatmap(through: now, timeZone: TimeZone(secondsFromGMT:-28800)!).last?.tokens == 0, "heatmap matches local calendar label")
+
+    var history = WeeklyHistory(reset: Date(timeIntervalSince1970: 604800))
+    func log(_ time: String, _ value: Int, reset: Int = 604800, limit: String = "codex") -> String {
+        #"{"timestamp":"1970-01-02T\#(time)Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"\#(limit)","secondary":{"window_minutes":10080,"used_percent":\#(value),"resets_at":\#(reset)}}}}"#
+    }
+    let rows = ["bad JSON", log("00:40:00.015", 12), log("00:15:00", 10), log("00:45:00", 99, reset: 123),
+                log("00:46:00", 97, limit:"other"), log("00:47:00", 101), log("01:00:00", 13), log("01:01:00", 14)]
+    history.consume(Data(rows.joined(separator:"\n").utf8), through: now)
+    check(history.samples.map(\.used) == [12,13], "latest per hour for this reset and limit only")
+}
 var a=Entry(id:UUID().uuidString,title:"One",path:"/a/A",updated:1)
 let other=Entry(id:UUID().uuidString,title:"Two",path:"/b/B",updated:1,activity:.init(turn:"1",event:"completed",time:10),lastPromptAt:8)
 check(a.status(true,10) == .unknown,"empty")
@@ -110,6 +163,7 @@ for event in ["PreModelRequest","PermissionRequest","Stop","Interrupt"] {
     earlier.accept(Activity(turn:"t",event:event,time:100))
     d.data.ingest(earlier)
     check(d.blocks()[0].items.map(\.id)==[a.id,other.id],"group order through "+event)
+    check(d.blocks(newestLast:true)[0].items.map(\.id)==[other.id,a.id],"narrow group order through "+event)
 }
 d.move([other.id],nil)
 check(d.blocks().map(\.id)==[db.groups[0].id,other.id],"group placed by latest prompt")
@@ -117,6 +171,7 @@ check(d.blocks(menu:true).map(\.id)==[a.id,other.id],"menu order")
 earlier.accept(Activity(turn:"t",event:"UserPromptSubmit",time:101))
 d.data.ingest(earlier)
 check(d.blocks(menu:true).map(\.id)==[other.id,a.id],"follow-up moves thread first")
+check(d.blocks(newestLast:true).last?.id==other.id,"follow-up moves thread to the bottom of the narrow board")
 d.data.ingest(other)
 check(d.data.tasks[other.id]?.lastPromptAt==101,"older history cannot undo a send")
 var finished=a
@@ -380,6 +435,7 @@ do {
     check(d.data.done.isEmpty && d.selection==[expired.id],"multi-drag restores only eligible threads")
     check(d.data.membership[recent.id]==group.id && d.data.restoredAt==nil,"drag preserves group and original timer")
     check(d.blocks().map{$0.items[0].id}==[newer.id,recent.id,expired.id],"drag preserves send order")
+    check(d.blocks(newestLast:true).map{$0.items[0].id}==[expired.id,recent.id,newer.id],"narrow board places Older above recent threads after a drag")
     d.now=5001
     check(d.blocks().filter(\.archived).count==2,"restored thread ages out on its original deadline")
     d.archive([recent.id])

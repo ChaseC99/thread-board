@@ -38,6 +38,18 @@ struct TaskBlock:Identifiable {
 let home=FileManager.default.homeDirectoryForCurrentUser
 final class Desk:ObservableObject {
     private let requests=DispatchQueue(label:"local.agentdesk.reads",qos:.utility)
+    @Published var boardVisible = false
+    // Share the existing app-server connection. A refresh can replace it
+    // while a card is waiting, so discard results from a retired feed.
+    @MainActor func readActivity<T>(_ read: @escaping (Feed) throws -> T) async -> T? {
+        let reader = feed
+        let value: T? = await withCheckedContinuation { completion in
+            requests.async(execute: DispatchWorkItem {
+                completion.resume(returning: reader.process.isRunning ? try? read(reader) : nil)
+            })
+        }
+        return reader === feed && !Task.isCancelled ? value : nil
+    }
     @Published var usage=[UsageWindow]()
     @Published var usageBusy=false
     @Published var usageAllowed:Bool?
@@ -408,7 +420,7 @@ final class Desk:ObservableObject {
     func summary(_ b:TaskBlock)->Phase {
         b.items.map(phase).min(by:{$0.rawValue<$1.rawValue}) ?? .unknown
     }
-    func blocks(menu:Bool=false)->[TaskBlock] {
+    func blocks(menu:Bool=false,newestLast:Bool=false)->[TaskBlock] {
         let key=menu ? "all":selected
         let q=menu ? "":query.trimmingCharacters(in:.whitespacesAndNewlines)
         let rows=data.tasks.values.filter{e in
@@ -434,10 +446,16 @@ final class Desk:ObservableObject {
                                         items:entries.sorted(by:before),archived:archived))
             }
         }
-        return result.sorted{a,b in
+        result.sort{a,b in
             if a.archived != b.archived {return !a.archived}
             return before(a.items[0],b.items[0])
         }
+        // Rank each group by its latest send before reversing its visible rows.
+        if newestLast {
+            result.reverse()
+            for index in result.indices {result[index].items.reverse()}
+        }
+        return result
     }
     func move(_ ids:Set<String>,_ group:String?){
         var next=data

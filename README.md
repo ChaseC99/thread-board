@@ -19,12 +19,14 @@ The board opens on first launch. To reopen it, click the Thread Board icon (a ch
 
 ## Using the board
 
-Threads appear newest first by the last message you sent. A group takes the position of its most recently messaged thread. Replies and approval requests update the badges without changing the order.
+Threads follow the last message you sent. The narrow board puts the newest thread at the bottom, just above the usage ring and **New Group**. Expand **Older** to see history above the recent threads. The wide board and menu bar show the newest thread first. A group takes the position of its most recently messaged thread. Replies and approval requests update the badges without changing the order.
+
+With **Older** collapsed, spare space on the narrow board shows [activity cards](docs/guide.md#activity-cards) and global shortcuts. The cards rotate hourly. Hover over a card to pause rotation and reveal the arrows and dots for switching cards. Shortcuts open VS Code, Chrome, Device Hub, Xcode, the [GitHub PR inbox](https://github.com/pulls/inbox), and Claude. They shrink to an icon row as space runs out. Recent threads always take priority.
 
 - Press **⌘F** to search or **⌘R** to refresh the 30 most recent local threads.
 - **⌘-click** threads, then press **⌘G** to group them.
-- To archive locally, select one or more threads and press **⌘Delete** or drop them on or below **Older**. You can also drop them on **Archive** in the sidebar.
-- Drag a recently archived thread back above **Older** to undo the archive. The original one-hour inactivity timer keeps running.
+- To archive locally, select one or more threads and press **⌘Delete** or drop them on **Older** or in the blank space on its side of the list. You can also drop them on **Archive** in the sidebar.
+- Drag a recently archived thread back into the recent list to undo the archive. The original one-hour inactivity timer keeps running.
 - **Older** and **Archive** show the same threads. Right-click one and choose **Restore**, or send a message in Codex to bring it back.
 
 History works without hooks. For live activity and approval alerts, follow the [optional hook setup](docs/guide.md#live-activity). The [guide](docs/guide.md) also covers privacy, troubleshooting, and development checks.

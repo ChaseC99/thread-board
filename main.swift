@@ -52,7 +52,7 @@ final class TaskPanel:NSPanel {
     }
 }
 
-final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDelegate,NSMenuItemValidation {
+final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate,UNUserNotificationCenterDelegate,NSMenuItemValidation {
     let d=Desk()
     var window:NSWindow!
     var item:NSStatusItem?
@@ -77,6 +77,7 @@ final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDele
         tm.addItem(withTitle:"Close",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         NSApp.mainMenu=menu
         window=NSWindow(contentViewController:NSHostingController(rootView:MainView(d:d)))
+        window.delegate=self
         window.styleMask=[.titled,.closable,.miniaturizable,.resizable]
         window.collectionBehavior=[.fullScreenPrimary,.fullScreenAllowsTiling];window.contentMinSize=NSSize(width:280,height:320);window.title="Thread Board";window.setContentSize(.init(width:860,height:590));window.center()
         window.setFrameAutosaveName("AgentDeskMain");if let screen=NSScreen.main,!screen.visibleFrame.contains(window.frame){window.center()};window.isReleasedWhenClosed=false
@@ -116,7 +117,10 @@ final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDele
         if pop.isVisible {pop.dismiss()}
         else if let b=item?.button {if d.last.map({Date().timeIntervalSince($0)>60}) ?? true {d.refresh()};pop.present(b)}
     }
-    func show(){pop.dismiss();NSApp.activate(ignoringOtherApps:true);window.makeKeyAndOrderFront(nil)}
+    func show(){pop.dismiss();NSApp.activate(ignoringOtherApps:true);window.makeKeyAndOrderFront(nil);d.boardVisible=true}
+    func windowWillClose(_ notification: Notification) { d.boardVisible = false }
+    func windowDidMiniaturize(_ notification: Notification) { d.boardVisible = false }
+    func windowDidDeminiaturize(_ notification: Notification) { d.boardVisible = true }
     func applicationDidBecomeActive(_ notification:Notification){d.tick()}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {show();return true}
     func applicationWillTerminate(_ notification:Notification){d.pulse?.invalidate();d.timer?.invalidate();d.feed.close()}
