@@ -35,13 +35,218 @@ final class BoardTests {
         #expect(chat(codexRoot + "/work/peo").project == "peo", "ordinary folder inside Codex")
         #expect(chat(loose.path + "/repo").project == "repo", "nested project inside a chat folder")
         board.data.ingest(loose)
-        #expect(board.data.projectNames.isEmpty, "no generated folders in project settings")
+        #expect(board.data.settingsProjects.isEmpty, "no generated folders in project settings")
         board.data.ingest(project)
         board.data.projects["are"] = "Real project"
         #expect(
             board.project(loose) == nil && board.project(project) == "Real project", "aliases only apply to projects")
         board.data.hidden = ["are"]
         #expect(board.blocks().map(\.id) == [loose.id], "a hidden project cannot hide a chat with the same folder name")
+    }
+
+    @Test func recentProjectShortcuts() {
+        func chat(_ path: String, _ sent: Double) -> Entry {
+            Entry(id: path, title: "Chat", path: path, updated: 100 - sent, lastPromptAt: sent)
+        }
+        let loose = URL.documentsDirectory.appending(path: "Codex/2026-12-23/chat").path
+        var first = chat("/work/one", 1)
+        board.ingest([
+            chat("/work/oldest", 0.1), chat("/work/older", 0.2), chat("/work/old", 0.3),
+            chat("/work/six", 0.4), first, chat("/work/two", 2), chat("/work/three", 3), chat("/work/four", 4),
+            chat("/work/five", 5), chat("/other/five", 6), chat("/work/hidden", 7),
+            chat(loose, 8), chat("relative", 9),
+        ])
+        board.data.hidden = ["hidden"]
+        board.data.projects["five"] = "Five"
+        board.archive(["/work/three"])
+        let shortcuts = board.data.recentProjects
+        #expect(shortcuts.map(\.name) == ["Five", "four", "three", "two", "one"])
+        #expect(shortcuts.first?.path == "/other/five")
+        first.accept(.init(turn: "follow-up", event: "UserPromptSubmit", time: 10))
+        board.ingest([first])
+        #expect(board.data.recentProjects.map(\.name) == ["one", "Five", "four", "three", "two"])
+        board.data.hidden.formUnion(["one", "two", "four", "five", "six", "old", "older", "oldest"])
+        #expect(board.data.recentProjects.map(\.name) == ["three"])
+    }
+
+    @Test func pinnedProjectsLeadTheDock() throws {
+        for index in 1...7 {
+            board.data.ingest(Entry(id: "\(index)", title: "Thread", path: "/work/app-\(index)", updated: Double(index)))
+        }
+        let settings = board.data.settingsProjects
+        let threads = board.blocks().map(\.id)
+        #expect(board.data.projectPins.isEmpty)
+        board.data.togglePin(settings[1])
+        board.data.togglePin(settings[0])
+        board.data.togglePin(settings[5])
+        #expect(board.data.recentProjects.map(\.key) == ["app-2", "app-1", "app-6", "app-7", "app-5"])
+        #expect(board.blocks().map(\.id) == threads)
+        #expect(board.data.hidden.isEmpty)
+        board.data.renameProject(settings[1], to: "Two")
+        board.data.ingest(Entry(id: "new", title: "Checkout", path: "/other/app-1", updated: 9))
+        let saved = Desk(support: root)
+        #expect(saved.data.recentProjects.map(\.name) == ["Two", "app-1", "app-6", "app-7", "app-5"])
+        #expect(saved.data.recentProjects[1].path == "/other/app-1")
+        saved.data.togglePin(settings[1])
+        #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-6", "app-7", "app-5", "app-4"])
+        saved.data.togglePin(settings[5])
+        saved.data.togglePin(settings[0])
+        #expect(Desk(support: root).data.projectPins.isEmpty)
+        #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-7", "app-6", "app-5", "app-4"])
+    }
+
+    @Test func pinLimitPreservesNewChat() {
+        for index in 1...6 {
+            board.data.ingest(Entry(id: "\(index)", title: "Thread", path: "/work/app-\(index)", updated: Double(index)))
+        }
+        let projects = board.data.settingsProjects
+        for project in projects { board.data.togglePin(project) }
+        #expect(board.data.projectPins == ["app-1", "app-2", "app-3", "app-4", "app-5"])
+        #expect(board.data.recentProjects.map(\.key) == board.data.projectPins)
+        board.data.togglePin(projects[2])
+        board.data.togglePin(projects[5])
+        #expect(board.data.recentProjects.map(\.key) == ["app-1", "app-2", "app-4", "app-5", "app-6"])
+    }
+
+    @Test func settingsIncludeHiddenAndOlderProjects() throws {
+        for index in 1...7 {
+            board.data.ingest(Entry(id: "\(index)", title: "Thread", path: "/work/app-\(index)", updated: Double(index)))
+        }
+        board.data.ingest(Entry(id: "other", title: "Other checkout", path: "/other/app-7", updated: 8))
+        board.data.hidden = ["app-7"]
+        let settings = board.data.settingsProjects
+        #expect(settings.map(\.key) == (1...7).map { "app-\($0)" })
+        let hidden = try #require(settings.last)
+        #expect(hidden.path == "/other/app-7")
+        #expect(!board.data.recentProjects.contains(hidden))
+        board.data.renameProject(hidden, to: "QR Me (Web)")
+        board.data[iconFor: hidden].overlay = .symbol(.web)
+        let restored = Desk(support: root)
+        #expect(restored.data.hidden.contains(hidden.key))
+        #expect(restored.data.settingsProjects.last?.name == "QR Me (Web)")
+        restored.data.hidden.remove(hidden.key)
+        let dock = try #require(restored.data.recentProjects.first)
+        #expect(dock == restored.data.settingsProjects.last)
+        #expect(restored.data[iconFor: dock].badge == .symbol(.web))
+        restored.data[iconFor: dock].overlay = .none
+        #expect(restored.data[iconFor: hidden].badge == .none)
+    }
+
+    @Test func projectDockLayout() {
+        #expect(BoardExtrasLayout(height: 500, count: 0).dock.rows == 1)
+        #expect(BoardExtrasLayout(height: 500, count: 2).dock.rows == 1)
+        #expect(BoardExtrasLayout(height: 500, count: 3).dock.rows == 2)
+        #expect(BoardExtrasLayout(height: 137, count: 5).dock.rows == 0)
+        #expect(BoardExtrasLayout(height: 138, count: 5).dock.capacity == 3)
+        #expect(BoardExtrasLayout(height: 209, count: 5).dock.capacity == 3)
+        let compact = BoardExtrasLayout(height: 210, count: 5).dock
+        #expect(compact.compact && compact.capacity == 6)
+        let full = BoardExtrasLayout(height: 248, count: 5).dock
+        #expect(!full.compact && full.capacity == 6)
+        for layout in [compact, full] {
+            #expect(layout.topInset >= 6)
+            #expect(layout.rowSpacing > 0)
+            #expect(layout.height + layout.topInset == 2 * layout.rowHeight + layout.rowSpacing)
+        }
+        for height in 60...900 {
+            let layout = BoardExtrasLayout(height: CGFloat(height), count: 5)
+            var used: CGFloat = layout.compactLinks ? 48 : 146
+            if layout.dock.rows > 0 { used += layout.gap + layout.dock.height }
+            if layout.showActivity {
+                #expect(layout.gap >= BoardExtrasLayout.pagerHeight)
+                used += BoardExtrasLayout.activityHeight + layout.gap
+            }
+            #expect(used <= CGFloat(height))
+        }
+    }
+
+    @Test func renameProjectFromDock() throws {
+        board.ingest([other])
+        let original = try #require(board.data.recentProjects.first)
+        board.data[iconFor: original].overlay = .symbol(.web)
+        board.data.renameProject(original, to: "  QR Me (Web) ")
+        let restored = Desk(support: root)
+        let renamed = try #require(restored.data.recentProjects.first)
+        #expect(renamed.id == original.id && renamed.newChatURL == original.newChatURL)
+        #expect(renamed.name == "QR Me (Web)" && restored.project(other) == renamed.name)
+        #expect(restored.data[iconFor: renamed].overlay == .symbol(.web))
+        restored.data.renameProject(renamed, to: "  ")
+        #expect(restored.data.projects[original.key] == nil)
+        #expect(restored.data.recentProjects.first == original)
+    }
+
+    @Test func projectIconChoices() throws {
+        let ios = ProjectShortcut(name: "QR Me (iOS)", path: "/ios/QR-Me")
+        let android = ProjectShortcut(name: "QR Me (Android)", path: "/android/QRMe")
+        let renamed = ProjectShortcut(name: "Renamed", path: "/other/QR-Me")
+        let oldData = try JSONEncoder().encode(StateFile())
+        let oldBoard = try JSONDecoder().decode(StateFile.self, from: oldData)
+        #expect(oldBoard[iconFor: ios].base == .initial)
+        #expect(oldBoard[iconFor: ios].badge == .none)
+        let legacy = ProjectIconStyle(base: .automatic, overlay: .automatic)
+        #expect(legacy.iconData == nil && legacy.badge == .none)
+        board.data[iconFor: ios].overlay = .symbol(.apple)
+        board.data[iconFor: ios].base = .initial
+        board.data[iconFor: android] = .init(base: .image("/app.png"), overlay: .image("/badge.png"))
+        let saved = Desk(support: root).data
+        #expect(saved[iconFor: renamed] == ProjectIconStyle(base: .initial, overlay: .symbol(.apple)))
+        #expect(saved[iconFor: android] == board.data[iconFor: android])
+        #expect(saved[iconFor: android].iconData == nil && saved[iconFor: android].badge == .none)
+        board.data[iconFor: ios] = ProjectIconStyle()
+        #expect(board.data.projectIcons?[ios.key] == nil)
+    }
+
+    @Test func manualProjectImagesSurviveMovingOriginal() throws {
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        let project = ProjectShortcut(name: "QR Me (Web)", path: root.path)
+        let file = root.appending(path: "favicon.png")
+        try png.write(to: file)
+        #expect(board.data[iconFor: project].iconData == nil)
+        let icon = try #require(ProjectArtwork.importImage(file))
+        let badge = try #require(ProjectArtwork.importImage(file, badge: true))
+        board.data[iconFor: project] = .init(base: .thumbnail(icon), overlay: .thumbnail(badge))
+        #expect(try Data(contentsOf: file) == png)
+        try FileManager.default.removeItem(at: file)
+        let saved = Desk(support: root).data[iconFor: project]
+        #expect(saved.iconData.flatMap(ProjectArtwork.decode)?.width == 84)
+        #expect(saved.badge == .thumbnail(badge))
+        #expect(ProjectArtwork.decode(badge)?.width == 48)
+        #expect(!String(decoding: try JSONEncoder().encode(saved), as: UTF8.self).contains("favicon.png"))
+    }
+
+    @Test func newChatWithoutProject() {
+        board.ingest([other])
+        board.open(other, using: { _ in true })
+        board.newChat(using: { _ in false })
+        #expect(board.isCurrent(other) && !board.error.isEmpty)
+        board.error = ""
+        var opened: URL?
+        board.newChat { opened = $0; return true }
+        #expect(opened?.absoluteString == "codex://threads/new")
+        #expect(board.isCurrent(other) && board.error.isEmpty, "opening the composer isn't a send")
+    }
+
+    @Test func newChatInProject() throws {
+        let folder = root.appending(path: "C++ & café #1?prompt=100%")
+        let project = ProjectShortcut(name: "Alias", path: folder.path)
+        board.ingest([other])
+        board.open(other, using: { _ in true })
+        board.newChat(in: project, using: { _ in false })
+        #expect(board.isCurrent(other) && !board.error.isEmpty)
+        board.error = ""
+        var opened: URL?
+        board.newChat(in: project) { opened = $0; return true }
+        let url = try #require(opened)
+        #expect(url.absoluteString.hasPrefix("codex://new?path="))
+        #expect(!url.absoluteString.contains("+"))
+        #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == [
+            URLQueryItem(name: "path", value: folder.path)
+        ])
+        #expect(board.isCurrent(other) && board.error.isEmpty, "choosing a project isn't a send")
+        #expect(!FileManager.default.fileExists(atPath: folder.path), "Codex resolves the folder, not Thread Board")
     }
 
     @Test func groupOrderingAndSearch() {

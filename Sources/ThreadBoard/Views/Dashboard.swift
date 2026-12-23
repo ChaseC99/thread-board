@@ -1,31 +1,62 @@
 import SwiftUI
 
+struct BoardExtrasLayout {
+    static let activityHeight: CGFloat = 188
+    static let pagerHeight: CGFloat = 34
+    static let compactLinksHeight: CGFloat = 48
+    static let fullLinksHeight: CGFloat = 146
+    let dock: ProjectDockLayout
+    let showActivity: Bool
+    let compactLinks: Bool
+    let gap: CGFloat
+
+    init(height: CGFloat, count: Int) {
+        let margin: CGFloat = 12
+        let minimumGap: CGFloat = 14
+        // The last tile always opens a new chat without specifying a directory.
+        dock = ProjectDockLayout(
+            availableHeight: height - Self.compactLinksHeight - margin - minimumGap, count: count + 1)
+        let remaining = height - dock.height
+        let gaps: CGFloat = dock.rows > 0 ? 2 : 1
+        let activitySpace = Self.activityHeight + gaps * Self.pagerHeight + margin
+        showActivity = remaining >= activitySpace + Self.compactLinksHeight
+        compactLinks = remaining < activitySpace + Self.fullLinksHeight
+        let spare = remaining - (compactLinks ? Self.compactLinksHeight : Self.fullLinksHeight)
+        if showActivity {
+            gap = min(96, max(Self.pagerHeight, (spare - Self.activityHeight) / (gaps + 1)))
+        } else {
+            gap = min(80, max(minimumGap, spare / 2))
+        }
+    }
+}
+
 struct BoardExtras: View {
     let d: Desk
     @Binding var carousel: Carousel
 
     var body: some View {
+        let projects = d.data.recentProjects
         GeometryReader { geo in
-            let height = geo.size.height
             let width = min(320, geo.size.width - 32)
-            let showActivity = height >= 300
-            let compact = height < 410
-            let cardY = min(220, max(119, height * 0.31))
-            let half = compact ? 24.0 : 73.0
-            let shortcutsY = showActivity
-                ? min(height - half - 8, max(cardY + 125 + half, min(500, height * 0.75)))
-                : height / 2
-            if showActivity {
-                TimelineView(.everyMinute) { context in
-                    ActivityCarousel(d: d, carousel: $carousel, now: context.date)
+            let layout = BoardExtrasLayout(height: geo.size.height, count: projects.count)
+            if geo.size.height >= 60 {
+                VStack(spacing: 0) {
+                    if layout.showActivity {
+                        TimelineView(.everyMinute) { context in
+                            ActivityCarousel(d: d, carousel: $carousel, now: context.date)
+                        }
+                        // The hover controls occupy the first part of the gap below the stats.
+                        .frame(width: width - 8, height: BoardExtrasLayout.activityHeight + BoardExtrasLayout.pagerHeight)
+                        .padding(.bottom, layout.gap - BoardExtrasLayout.pagerHeight)
+                    }
+                    GlobalShortcuts(compact: layout.compactLinks)
+                    if layout.dock.rows > 0 {
+                        ProjectDock(d: d, projects: projects, layout: layout.dock)
+                            .padding(.top, layout.gap - layout.dock.topInset)
+                    }
                 }
-                .frame(width: width - 8, height: 222)
-                .position(x: geo.size.width / 2, y: cardY)
-            }
-            if height >= 60 {
-                GlobalShortcuts(compact: compact)
-                    .frame(width: width)
-                    .position(x: geo.size.width / 2, y: shortcutsY)
+                .frame(width: width)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -196,7 +227,7 @@ private struct ActivityCarousel: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             .id(page).transition(.opacity)
             PagerControls(carousel: $carousel)
                 .opacity(hovering ? 1 : 0)

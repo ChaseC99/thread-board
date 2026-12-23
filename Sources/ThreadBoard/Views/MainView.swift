@@ -251,7 +251,7 @@ struct MainView: View {
                         }.padding(9)
                     }
                     if d.selected == "settings" {
-                        SettingsView(narrow: geo.size.width < 480, d: d)
+                        SettingsView(d: d)
                     } else {
                         tasks(small)
                     }

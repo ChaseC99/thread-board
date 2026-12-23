@@ -40,9 +40,23 @@ For question cards and computer use, Thread Board reads up to the last 4 MiB of 
 - **Missing threads** — Settings can import up to 100 recent chats for the current account. Hosted chats are excluded. Check **Older** for threads inactive for an hour. A group moves there when all its threads are inactive.
 - **Unknown status** — Open Codex and refresh. A running indicator expires after 15 minutes without fresh evidence.
 
-Thread titles, project paths, groups, settings, event records, and the last turn marked opened per chat stay in `~/Library/Application Support/Agent Desk`. Switching accounts or archiving a thread in Codex does not clear saved rows. Project filters and display names apply to every checkout with the same folder name.
+Thread titles, project paths, groups, settings, event records, and the last turn marked opened per chat stay in `~/Library/Application Support/Agent Desk`. Switching accounts or archiving a thread in Codex does not clear saved rows. Pins and display names apply to every checkout with the same folder name.
 
 Thread Board treats chats whose working directory matches `~/Documents/Codex/YYYY-MM-DD/<folder>` as chats without a project. They appear without a subtitle, and their folders stay out of project settings.
+
+### Project dock
+
+With **Older** collapsed, the narrow board shows up to five projects followed by **New chat** below the app shortcuts when space permits. If only one row fits, use the arrow to switch between groups of three. Projects with the same folder name share a tile that opens the most recently used checkout.
+
+In **Settings → Projects**, click the pin beside any project to keep it in the dock. Pins appear first in the order you added them, followed by your most recently messaged projects. Click a filled pin to return a project to normal recency ordering. Pinning and unpinning leave the thread list unchanged. If you hid a project in an earlier version, click **Show** to make it visible again.
+
+Thread Board passes the project path directly to Codex without checking or scanning the folder. **New chat** uses `codex://threads/new` with no project path. Project tiles show the first letter of the display name until you choose an icon.
+
+Right-click or Control-click a tile to edit it. To edit any project, open **Settings → Projects** and click its icon, name, or pencil. Renamed projects show their folder name under the display name in Settings.
+
+Both places open the same editor. Change the display name in the text field, or clear it to use the folder name. Renaming leaves the folder on disk unchanged. Click the icon on the left to choose a local image. Under **Badge**, pick a symbol, **None**, or **Custom** for a grayscale image. Click the checkmark or press Return to finish.
+
+Thread Board saves small copies of your selected images in its local settings, up to 84 pixels for icons and 48 pixels for badges. The originals can be moved or deleted after import.
 
 ### Activity cards
 

@@ -3,7 +3,6 @@ import SwiftUI
 import UserNotifications
 
 struct SettingsView: View {
-    var narrow: Bool
     @Bindable var d: Desk
     @State var login = SMAppService.mainApp.status == .enabled
 
@@ -67,41 +66,89 @@ struct SettingsView: View {
                     d.refresh(true, limit: 100)
                 }
             }
-            Section("Projects") {
-                if !narrow {
-                    HStack {
-                        Text("Show project")
-                        Spacer()
-                        Text("Display name").frame(width: 190, alignment: .leading)
-                    }.font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                }
-                ForEach(d.data.projectNames, id: \.self) { p in
-                    let layout =
-                        narrow
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                        : AnyLayout(HStackLayout(spacing: 12))
-                    layout {
-                        Toggle(
-                            isOn: Binding(
-                                get: { !d.data.hidden.contains(p) },
-                                set: { if $0 { d.data.hidden.remove(p) } else { d.data.hidden.insert(p) } })
-                        ) {
-                            Text(p).lineLimit(1).truncationMode(.middle)
-                        }.toggleStyle(.checkbox).frame(maxWidth: .infinity, alignment: .leading).help(p)
-                        TextField(
-                            "",
-                            text: Binding(
-                                get: { d.data.projects[p] ?? "" }, set: { d.data.projects[p] = $0.isEmpty ? nil : $0 }),
-                            prompt: Text(narrow ? "Display name" : p)
-                        )
-                        .labelsHidden().multilineTextAlignment(.leading).textFieldStyle(.roundedBorder)
-                        .frame(width: narrow ? nil : 190).frame(maxWidth: narrow ? .infinity : nil)
-                        .accessibilityLabel("Display name for " + p)
-                    }.padding(.vertical, 2)
-                }
-            }
+            ProjectSettingsSection(d: d)
             Button("Quit Thread Board") { NSApp.terminate(nil) }
         }.formStyle(.grouped)
+    }
+}
+
+struct ProjectSettingsSection: View {
+    let d: Desk
+
+    var body: some View {
+        Section {
+            ForEach(d.data.settingsProjects, id: \.key) { project in
+                ProjectSettingsRow(d: d, project: project)
+            }
+        } header: {
+            HStack {
+                Text("Projects")
+                Spacer()
+                Text("\(d.data.projectPins.count) of \(ProjectShortcut.limit) pinned")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } footer: {
+            if d.data.projectPins.count >= ProjectShortcut.limit {
+                Text("Unpin a project to make room for another.")
+            } else {
+                Text("Pinned projects appear first in the dock, followed by recent projects.")
+            }
+        }
+    }
+}
+
+private struct ProjectSettingsRow: View {
+    @Bindable var d: Desk
+    let project: ProjectShortcut
+    @State private var editing = false
+
+    var body: some View {
+        let pinned = d.data.projectPins.contains(project.key)
+        HStack(spacing: 8) {
+            if d.data.hidden.contains(project.key) {
+                // Keep projects hidden by older versions recoverable.
+                Button("Show") { d.data.hidden.remove(project.key) }
+                    .controlSize(.small)
+                    .accessibilityLabel("Show \(project.name)")
+            } else {
+                Button {
+                    d.data.togglePin(project)
+                } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                        .foregroundStyle(pinned ? Color.accentColor : Color.secondary)
+                        .frame(width: 24, height: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!pinned && !d.data.canPin(project))
+                .accessibilityLabel(pinned ? "Unpin \(project.name)" : "Pin \(project.name)")
+                .accessibilityAddTraits(pinned ? .isSelected : [])
+            }
+            Button {
+                editing = true
+            } label: {
+                HStack(spacing: 12) {
+                    ProjectIcon(project: project, style: d.data[iconFor: project], size: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(project.name).lineLimit(2).truncationMode(.middle)
+                        if project.name != project.key {
+                            Text(project.key).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Image(systemName: "pencil").foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 42)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Edit \(project.name)")
+            .projectEditor(for: project, style: $d.data[iconFor: project], isPresented: $editing) { name in
+                d.data.renameProject(project, to: name)
+            }
+        }
     }
 }
 

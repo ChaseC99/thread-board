@@ -3,13 +3,85 @@ import UserNotifications
 import Observation
 
 struct Folder:Codable,Identifiable,Hashable { var id=UUID().uuidString;var name:String }
+struct ProjectShortcut: Identifiable, Hashable {
+    static let limit = 5
+    let name: String
+    let path: String
+    var id: String { path }
+    var key: String { URL(filePath: path, directoryHint: .isDirectory).lastPathComponent }
+
+    var newChatURL: URL? {
+        let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        guard let encoded = path.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+        return URL(string: "codex://new?path=\(encoded)")
+    }
+}
+
 enum Checkmark: Int { case hidden, opened, unopened }
 struct StateFile:Codable,Equatable {
+    var projectIcons: [String: ProjectIconStyle]?
+    private var pinnedProjects: [String]?
     var restoredAt:[String:Double]?
     var openedTurns:[String:String]?
     var tasks=[String:Entry](),groups=[Folder](),membership=[String:String](),aliases=[String:String](),projects=[String:String](),hidden=Set<String>(),done=[String:String]()
     var expand=true,menu=true,dock=false,resurface=true,notify=false
-    var projectNames:[String] {Set(tasks.values.compactMap(\.project)).sorted()}
+    var projectPins: [String] { pinnedProjects ?? [] }
+    func canPin(_ project: ProjectShortcut) -> Bool {
+        project.path.hasPrefix("/") && !hidden.contains(project.key) && projectPins.count < ProjectShortcut.limit
+    }
+    mutating func togglePin(_ project: ProjectShortcut) {
+        var pins = projectPins
+        if let index = pins.firstIndex(of: project.key) {
+            pins.remove(at: index)
+        } else {
+            guard canPin(project) else { return }
+            pins.append(project.key)
+        }
+        pinnedProjects = pins.isEmpty ? nil : pins
+    }
+    var recentProjects: [ProjectShortcut] {
+        projectShortcuts(recentOnly: true)
+    }
+    var settingsProjects: [ProjectShortcut] {
+        projectShortcuts(recentOnly: false).sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
+    }
+    private func projectShortcuts(recentOnly: Bool) -> [ProjectShortcut] {
+        let newestFirst = tasks.values.sorted {
+            $0.recency == $1.recency ? $0.id < $1.id : $0.recency > $1.recency
+        }
+        var seen = Set<String>()
+        let pins = recentOnly ? projectPins : []
+        var pinned = [String: ProjectShortcut]()
+        var shortcuts = [ProjectShortcut]()
+        for entry in newestFirst {
+            // Project settings use the folder name. Open its most recently used checkout.
+            guard let key = entry.project else { continue }
+            if recentOnly && (!entry.path.hasPrefix("/") || hidden.contains(key)) { continue }
+            guard seen.insert(key).inserted else { continue }
+            let shortcut = ProjectShortcut(name: projects[key] ?? key, path: entry.path)
+            if pins.contains(key) {
+                pinned[key] = shortcut
+            } else if !recentOnly || shortcuts.count < ProjectShortcut.limit {
+                shortcuts.append(shortcut)
+            }
+            if recentOnly && pinned.count == pins.count && pinned.count + shortcuts.count >= ProjectShortcut.limit {
+                break
+            }
+        }
+        guard recentOnly else { return shortcuts }
+        return Array((pins.compactMap { pinned[$0] } + shortcuts).prefix(ProjectShortcut.limit))
+    }
+    mutating func renameProject(_ project: ProjectShortcut, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        projects[project.key] = trimmed.isEmpty || trimmed == project.key ? nil : trimmed
+    }
+    subscript(iconFor project: ProjectShortcut) -> ProjectIconStyle {
+        get { projectIcons?[project.key] ?? ProjectIconStyle() }
+        set {
+            if projectIcons == nil { projectIcons = [:] }
+            projectIcons?[project.key] = newValue == ProjectIconStyle() ? nil : newValue
+        }
+    }
     func isProjectHidden(_ entry:Entry)->Bool {!hidden.isEmpty && entry.project.map(hidden.contains) == true}
     mutating func move(_ ids: Set<String>, to group: String?) {
         for id in ids where tasks[id] != nil { membership[id] = group }
@@ -489,6 +561,11 @@ final class Desk {
             for index in result.indices {result[index].items.reverse()}
         }
         return result
+    }
+    func newChat(in project: ProjectShortcut? = nil, using launch: (URL) -> Bool = NSWorkspace.shared.open) {
+        // Let Codex resolve the path. Thread Board doesn't need to access the checkout.
+        let link = project == nil ? URL(string: "codex://threads/new") : project?.newChatURL
+        guard let url = link, launch(url) else { error = "Unable to open Codex."; return }
     }
     func open(_ e:Entry, at time:Double=Date().timeIntervalSince1970, using launch:(URL)->Bool = NSWorkspace.shared.open){
         guard launch(e.url) else {error="Unable to open Codex.";openWindow?();return}

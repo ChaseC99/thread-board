@@ -33,6 +33,10 @@ Threads follow the last message you sent. The narrow board puts the newest threa
 
 With **Older** collapsed, spare space on the narrow board shows [activity cards](docs/guide.md#activity-cards) and global shortcuts. The cards rotate hourly. Hover over a card to pause rotation and reveal the arrows and dots for switching cards. Shortcuts open VS Code, Chrome, Device Hub, Xcode, the [GitHub PR inbox](https://github.com/pulls/inbox), and Claude. They shrink to an icon row as space runs out. Recent threads always take priority.
 
+The [project dock](docs/guide.md#project-dock) below the app shortcuts shows up to five projects and a **New chat** button. Click a project to start a Codex chat in its folder or click **New chat** to open the composer without specifying a project. Right-click a project to edit its display name, icon, or monochrome badge.
+
+In **Settings → Projects**, click the pin beside a project to keep it at the front of the dock. Pinned projects appear in the order you pin them. Recent projects fill the remaining spaces. Click the project icon, name, or pencil to open the same editor.
+
 - Press **⌘F** to search or **⌘R** to refresh the 30 most recent local threads.
 - **⌘-click** threads, then press **⌘G** to group them.
 - To archive locally, select one or more threads and press **⌘Delete** or drop them on **Older** or in the blank space on its side of the list. You can also drop them on **Archive** in the sidebar.
