@@ -107,7 +107,8 @@ final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDele
         if d.data.menu,item == nil {
             item=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
             let b=item?.button
-            b?.image=NSImage(systemSymbolName:"rectangle.on.rectangle",accessibilityDescription:"Thread Board")
+            b?.image=NSImage(named:"OperatorTemplate")
+            b?.image?.accessibilityDescription="Thread Board"
             b?.toolTip="Thread Board";b?.target=self;b?.action=#selector(toggle)
         } else if !d.data.menu,let i=item {NSStatusBar.system.removeStatusItem(i);item=nil}
     }

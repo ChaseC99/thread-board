@@ -24,7 +24,7 @@ cat > "$out/Info.plist" <<PLIST
 PLIST
 swiftc -target "$target" Observer.swift -o "$out/MacOS/Observe"
 swiftc -target "$target" Feed.swift Store.swift Views.swift Hooks.swift main.swift -o "$out/MacOS/ThreadBoard"
-if test -f Desk.icns; then cp Desk.icns "$out/Resources/"; fi
+cp Desk.icns Icons/OperatorTemplate.svg "$out/Resources/"
 codesign --force --sign - "$out/MacOS/Observe"
 codesign --force --sign - "build/Thread Board.app"
 codesign --verify --deep --strict "build/Thread Board.app"

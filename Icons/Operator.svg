@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Thread Board · Operator</title>
+  <defs>
+    <linearGradient id="face" x1=".3" y1="0" x2=".6" y2="1">
+      <stop stop-color="#28282A"/>
+      <stop offset="1" stop-color="#070708"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".28"/>
+      <stop offset=".5" stop-color="white" stop-opacity=".03"/>
+      <stop offset="1" stop-color="black" stop-opacity=".12"/>
+    </linearGradient>
+  </defs>
+  <path d="M404 100H620C721 100 770 100 818 125C852 143 881 172 899 206C924 254 924 303 924 404V620C924 721 924 770 899 818C881 852 852 881 818 899C770 924 721 924 620 924H404C303 924 254 924 206 899C172 881 143 852 125 818C100 770 100 721 100 620V404C100 303 100 254 125 206C143 172 172 143 206 125C254 100 303 100 404 100Z" fill="url(#face)" stroke="#000" stroke-opacity=".09" stroke-width="3"/>
+  <path transform="translate(512 512) scale(.993) translate(-512 -512)" d="M404 100H620C721 100 770 100 818 125C852 143 881 172 899 206C924 254 924 303 924 404V620C924 721 924 770 899 818C881 852 852 881 818 899C770 924 721 924 620 924H404C303 924 254 924 206 899C172 881 143 852 125 818C100 770 100 721 100 620V404C100 303 100 254 125 206C143 172 172 143 206 125C254 100 303 100 404 100Z" fill="none" stroke="url(#rim)" stroke-width="4.5"/>
+  <g transform="translate(512 512) scale(25.35) translate(-12 -12)">
+    <path d="M3.25 3.1H20.75M3.25 20.9H20.75M11.7 10.55L19.5 8.05M11.7 15.95L19.5 13.45" fill="none" stroke="#FFFFFF" stroke-width="2.84" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M3.55 8.7L6.85 12L3.55 15.3" fill="none" stroke="#FFFFFF" stroke-width="2.78" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -54,4 +54,6 @@ swiftc Feed.swift Store.swift Hooks.swift test/main.swift -o test/check
 test/check
 ```
 
-With the helper link installed and Node.js available, `bash test/observer.sh` checks six events using a disposable thread ID. To rebuild the icon, run `swift Icon.swift` followed by `iconutil -c icns Desk.iconset`.
+With the helper link installed and Node.js available, `bash test/observer.sh` checks six events using a disposable thread ID.
+
+After editing [Operator.svg](../Icons/Operator.svg), run `swift Icon.swift` followed by `iconutil -c icns Desk.iconset` to regenerate `Desk.icns`. The build copies [OperatorTemplate.svg](../Icons/OperatorTemplate.svg) directly into the app. Keep the `Template` suffix so macOS tints the menu bar icon automatically.

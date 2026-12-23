@@ -15,7 +15,7 @@ ditto "build/Thread Board.app" "$HOME/Applications/Thread Board.app" &&
 open "$HOME/Applications/Thread Board.app"
 ```
 
-The board opens on first launch. To reopen it, click the overlapping windows icon in the menu bar and choose **Open Thread Board**.
+The board opens on first launch. To reopen it, click the Thread Board icon (a chevron and two slanted lines between horizontal bars) in the menu bar and choose **Open Thread Board**.
 
 ## Using the board
 
