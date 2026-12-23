@@ -74,6 +74,9 @@ final class Desk:ObservableObject {
     private let eventDirectory:URL
     var feed=Feed(),busy=false,limit=30
     var timer:Timer?,pulse:Timer?
+    private var questionTimer:Timer?
+    private var readingQuestions=false
+    @Published private(set) var pendingQuestions=[String:String]()
     var watcher:DispatchSourceFileSystemObject?
     var debounce:DispatchWorkItem?
     var reconcile:DispatchWorkItem?
@@ -143,6 +146,37 @@ final class Desk:ObservableObject {
         let ageDelay=data.tasks.values.map{ageStamp($0)+3600-time}.filter{$0>0}.min() ?? 150
         let delay=min(ageDelay,phaseDelay)
         pulse=Timer.scheduledTimer(withTimeInterval:min(150,delay+0.05),repeats:false){[weak self] _ in self?.tick()}
+        checkQuestions()
+    }
+    // Question cards have no PermissionRequest hook. Check only active turns,
+    // using the same serial connection as history and usage.
+    private func checkQuestions() {
+        guard !readingQuestions, questionTimer==nil else {return}
+        var turns=[String:String]()
+        if online && feed.process.isRunning {
+            for entry in data.tasks.values where data.done[entry.id]==nil && !data.isProjectHidden(entry) {
+                if entry.status(true,now).isActive {turns[entry.id]=entry.activity?.turn}
+            }
+        }
+        guard !turns.isEmpty else {
+            if !pendingQuestions.isEmpty {pendingQuestions=[:]}
+            return
+        }
+        readingQuestions=true
+        let reader=feed, active=turns
+        requests.async { [weak self] in
+            let pending=reader.pendingQuestions(active)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else {return}
+                self.readingQuestions=false
+                guard self.feed === reader, self.online else {self.checkQuestions();return}
+                if self.pendingQuestions != pending {self.pendingQuestions=pending}
+                self.questionTimer=Timer.scheduledTimer(withTimeInterval:2,repeats:false){[weak self] _ in
+                    self?.questionTimer=nil
+                    self?.checkQuestions()
+                }
+            }
+        }
     }
     private func checkApprovals(since previous:Double) {
         for var entry in data.tasks.values {
@@ -318,8 +352,8 @@ final class Desk:ObservableObject {
         }
     }
     func phase(_ e:Entry)->Phase {
-        let p=e.status(online,now)
-        if (p == .running || p == .attention) && NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").isEmpty {return .unknown}
+        let p=e.status(online,now,questionTurn:pendingQuestions[e.id])
+        if p.isActive && NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").isEmpty {return .unknown}
         return p
     }
     func title(_ e:Entry)->String {data.aliases[e.id] ?? e.title}
@@ -351,8 +385,7 @@ final class Desk:ObservableObject {
     }
     func inactive(_ e:Entry)->Bool {
         guard now-ageStamp(e)>=3600 else {return false}
-        let p=phase(e)
-        return p != .attention && p != .running
+        return !phase(e).isActive
     }
     func summary(_ b:TaskBlock)->Phase {
         b.items.map(phase).min(by:{$0.rawValue<$1.rawValue}) ?? .unknown

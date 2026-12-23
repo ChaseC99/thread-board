@@ -33,16 +33,19 @@ struct Entry:Identifiable,Codable,Equatable {
         return URL(filePath:path,directoryHint:.isDirectory).lastPathComponent
     }
     var url:URL { URL(string:"codex://threads/"+id)! }
-    func status(_ online:Bool, _ now:Double)->Phase {
+    func status(_ online:Bool, _ now:Double, questionTurn:String?=nil)->Phase {
         guard online, let a=activity else {return .unknown}
         if let ready=a.approvalAt {
+            if questionTurn == a.turn && now-a.time < 300 {return .input}
             if now < ready {return .running}
             return now-a.time < 300 ? .attention : .unknown
         }
         switch a.event {
         case "Stop","completed":return .finished
         case "failed","interrupted","Interrupt":return .stopped
-        case "UserPromptSubmit","PreModelRequest","inProgress":return now-a.time < 900 ? .running : .unknown
+        case "UserPromptSubmit","PreModelRequest","inProgress":
+            guard now-a.time < 900 else {return .unknown}
+            return questionTurn == a.turn ? .input : .running
         default:return .unknown
         }
     }
@@ -61,9 +64,46 @@ struct Entry:Identifiable,Codable,Equatable {
     }
 }
 enum Phase:Int {
-    case attention,running,finished,stopped,unknown
-    var label:String {["Review request","Running","Finished","Stopped","Unknown"][rawValue]}
+    case input,attention,running,finished,stopped,unknown
+    var isActive:Bool {self == .input || self == .attention || self == .running}
+    var label:String {["Needs input","Review request","Running","Finished","Stopped","Unknown"][rawValue]}
 }
+
+// Decode only the fields needed to recognize a question card and its reply.
+// Message text, options, answers, tool arguments and output are skipped.
+struct QuestionPage: Decodable {
+    struct Row: Decodable {
+        struct Item: Decodable {
+            struct Question: Decodable {}
+            let id: String
+            let type: String
+            let questions: [Question]?
+        }
+        let turnId: String
+        let item: Item
+    }
+    let data: [Row]
+}
+
+struct QuestionCursor {
+    let turn: String
+    var lastID: String?
+    var waiting = false
+
+    // Apply items in chronological order. Work can continue while a card is open.
+    mutating func consume(_ rows: [QuestionPage.Row]) {
+        for row in rows where row.turnId == turn {
+            lastID = row.item.id
+            if row.item.type == "userMessage" {waiting = false}
+            if row.item.type == "agentMessage", row.item.questions?.isEmpty == false {waiting = true}
+        }
+    }
+    mutating func apply(_ page: QuestionPage) {
+        if lastID == nil {consume(page.data.reversed())}
+        else {consume(page.data)}
+    }
+}
+
 enum Failure:Error { case offline,unsupported }
 final class Feed {
     let process=Process(), input=Pipe(), output=Pipe()
@@ -84,7 +124,8 @@ final class Feed {
         var data=try JSONSerialization.data(withJSONObject:obj);data.append(10)
         try input.fileHandleForWriting.write(contentsOf:data)
     }
-    func request(_ method:String,_ params:Dict)throws->Dict {
+    private func response(_ method:String,_ params:Dict)throws->Data {
+        struct ResponseID:Decodable {let id:Int}
         serial+=1
         let timeout=DispatchWorkItem { [weak self] in if let p=self?.process,p.isRunning {p.terminate()} }
         DispatchQueue.global().asyncAfter(deadline:.now()+12,execute:timeout)
@@ -98,10 +139,42 @@ final class Feed {
             }
             let i=buffer.firstIndex(of:10)!
             let line=buffer.prefix(upTo:i);buffer.removeSubrange(...i)
-            guard let o=try? JSONSerialization.jsonObject(with:line) as? Dict,o["id"] as? Int == serial else {continue}
-            guard let r=o["result"] as? Dict else {throw Failure.unsupported}
-            return r
+            guard (try? JSONDecoder().decode(ResponseID.self,from:line))?.id == serial else {continue}
+            return line
         }
+    }
+    func request(_ method:String,_ params:Dict)throws->Dict {
+        let line=try response(method,params)
+        guard let o=try JSONSerialization.jsonObject(with:line) as? Dict,
+              let result=o["result"] as? Dict else {throw Failure.unsupported}
+        return result
+    }
+
+    private var questionCursors = [String:QuestionCursor]()
+    private func questionPage(_ id:String, _ cursor:QuestionCursor) throws -> QuestionPage {
+        struct Reply:Decodable {let result:QuestionPage?}
+        var params:Dict = ["threadId":id,"turnId":cursor.turn,"limit":24,
+                           "sortDirection":cursor.lastID == nil ? "desc":"asc","deferOutput":Dict()]
+        if let last=cursor.lastID {params["cursor"]=["type":"item","itemId":last]}
+        let line=try response("thread/items/list",params)
+        guard let page=try JSONDecoder().decode(Reply.self,from:line).result else {throw Failure.unsupported}
+        return page
+    }
+    // Only poll known local chats. Start at the newest items, then ask for
+    // changes after the last item. Cursors never go into the saved task file.
+    func pendingQuestions(_ turns:[String:String]) -> [String:String] {
+        questionCursors=questionCursors.filter {turns[$0.key] == $0.value.turn}
+        for (id,turn) in turns where cache[id] != nil && process.isRunning {
+            var cursor=questionCursors[id] ?? QuestionCursor(turn:turn)
+            do {
+                cursor.apply(try questionPage(id,cursor))
+                questionCursors[id]=cursor
+            } catch Failure.unsupported {
+                // An anchor can disappear when a turn is rewritten.
+                questionCursors[id]=nil
+            } catch {continue}
+        }
+        return questionCursors.compactMapValues {$0.waiting ? $0.turn : nil}
     }
     var cache=[String:Entry]()
     var cachedTrust = -1

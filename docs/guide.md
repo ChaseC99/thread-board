@@ -18,7 +18,8 @@ The optional hooks report activity across local Codex sessions. They can receive
 
 ### Status icons
 
-- A **blue raised hand** means an approval may be waiting in Codex. Thread Board keeps the spinner visible for 12 seconds after a permission request, then checks for newer activity before showing the hand or sending an alert. Slow automatic reviews can still appear here. The hand clears on new activity or five minutes after the request.
+- **Needs input** shows a blue raised hand when Codex posts a question card in an active thread. It stays up while work continues and clears on the next user message or when the turn ends. Ordinary questions in chat text do not trigger the hand.
+- **Review request** uses the same hand for possible approvals. Thread Board waits 12 seconds after a permission request and checks for newer activity before showing the hand or sending an approval alert. Slow automatic reviews can still appear here. The approval clears on new activity or five minutes after the request.
 - A **green checkmark** marks an unopened reply. Open a chat from Thread Board to turn its checkmark gray. New replies in that chat also finish gray, even if a reply was already running when you opened it. Both colors expire one hour after completion.
 - A collapsed group keeps a green checkmark while any recent reply in it is unopened. Requests and running tasks take priority over checkmarks.
 
@@ -26,7 +27,9 @@ A subtle gray background highlights the last chat you opened through Thread Boar
 
 ## History and privacy
 
-Thread Board reads local thread metadata through the installed Codex app server. It ignores message previews, requests the latest turn without its items, and never sends prompts or resumes threads. The usage ring shows remaining Codex usage. Hover for time remaining or click for the reset date.
+Thread Board reads local thread metadata through the installed Codex app server. It ignores message previews and never sends prompts or resumes threads. The usage ring shows remaining Codex usage. Hover for time remaining or click for the reset date.
+
+For active, unarchived threads in visible projects, Thread Board checks for structured question cards about every two seconds. It starts with the 24 most recent items in the current turn and requests new items after that. The local API can return message content. The decoder skips message text, question text, answers, and tool payloads. It keeps the position and pending status in memory only. Question detection requires item history support.
 
 - **History unavailable** — Check that you're signed in and have local chats. Thread Board looks for the [Codex executable](../Feed.swift) bundled with ChatGPT or Codex in `/Applications`, then in `/opt/homebrew/bin` and `/usr/local/bin`. Press **⌘R** to retry.
 - **Missing threads** — Settings can import up to 100 recent chats for the current account. Hosted chats are excluded. Check **Older** for threads inactive for an hour. A group moves there when all its threads are inactive.

@@ -56,7 +56,7 @@ struct Badge:View {
         Group {
             switch phase {
             case .running: RunningSpinner()
-            case .attention:
+            case .input, .attention:
                 Image(systemName:"hand.raised")
                     .font(.system(size:14,weight:.medium))
                     .foregroundStyle(.blue)
