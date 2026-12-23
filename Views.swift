@@ -129,7 +129,7 @@ struct Compact:View {
                 }.scrollBounceBehavior(.basedOnSize)
             }
             Divider()
-            Button{close();d.openWindow?()}label:{HStack{Label("Open Agent Desk",systemImage:"macwindow");Spacer();Image(systemName:"arrow.up.forward")}.font(.callout).foregroundStyle(.secondary).padding(.horizontal,9).frame(height:24).contentShape(Rectangle())}.buttonStyle(.plain)
+            Button{close();d.openWindow?()}label:{HStack{Label("Open Thread Board",systemImage:"macwindow");Spacer();Image(systemName:"arrow.up.forward")}.font(.callout).foregroundStyle(.secondary).padding(.horizontal,9).frame(height:24).contentShape(Rectangle())}.buttonStyle(.plain)
         }.padding(8).frame(maxWidth:.infinity,maxHeight:.infinity)
         .background(.regularMaterial,in:RoundedRectangle(cornerRadius:15))
         .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(.primary.opacity(0.13)))
@@ -161,7 +161,7 @@ struct SettingsPane:View {
                 LabeledContent("Local history",value:d.online ? "Connected":"Unavailable")
                 HookSetup(d:d)
                 LabeledContent("Trusted activity hooks",value:d.trusted<0 ? "Unknown":"\(d.trusted) of 5")
-                Text("Review the five Agent Desk hooks in Codex → Settings → Hooks. Approval alerts are hints. Long-running tasks without recent activity may show Unknown.").font(.callout).foregroundStyle(.secondary)
+                Text("Review the five Thread Board hooks in Codex → Settings → Hooks. Approval alerts are hints. Long-running tasks without recent activity may show Unknown.").font(.callout).foregroundStyle(.secondary)
                 Button("Import up to 100 recent chats"){d.limit=100;d.refresh(true)}
             }
             Section("Projects"){
@@ -185,7 +185,7 @@ struct SettingsPane:View {
                     }.padding(.vertical,2)
                 }
             }
-            Button("Quit Agent Desk"){NSApp.terminate(nil)}
+            Button("Quit Thread Board"){NSApp.terminate(nil)}
         }.formStyle(.grouped)
     }
 }

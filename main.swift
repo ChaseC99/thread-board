@@ -64,7 +64,7 @@ final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDele
         let app=NSMenu();main.submenu=app
         let prefs=app.addItem(withTitle:"Settings…",action:#selector(settings),keyEquivalent:",");prefs.target=self
         app.addItem(.separator())
-        app.addItem(withTitle:"Quit Agent Desk",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        app.addItem(withTitle:"Quit Thread Board",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let edit=NSMenuItem();menu.addItem(edit);let em=NSMenu(title:"Edit");edit.submenu=em
         for (name,key) in [("Cut","x"),("Copy","c"),("Paste","v"),("Select All","a")] {
             em.addItem(withTitle:name,action:NSSelectorFromString(name=="Select All" ? "selectAll:":name.lowercased()+":"),keyEquivalent:key)
@@ -77,7 +77,7 @@ final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDele
         NSApp.mainMenu=menu
         window=NSWindow(contentViewController:NSHostingController(rootView:MainView(d:d)))
         window.styleMask=[.titled,.closable,.miniaturizable,.resizable]
-        window.collectionBehavior=[.fullScreenPrimary,.fullScreenAllowsTiling];window.contentMinSize=NSSize(width:280,height:320);window.title="Agent Desk";window.setContentSize(.init(width:860,height:590));window.center()
+        window.collectionBehavior=[.fullScreenPrimary,.fullScreenAllowsTiling];window.contentMinSize=NSSize(width:280,height:320);window.title="Thread Board";window.setContentSize(.init(width:860,height:590));window.center()
         window.setFrameAutosaveName("AgentDeskMain");if let screen=NSScreen.main,!screen.visibleFrame.contains(window.frame){window.center()};window.isReleasedWhenClosed=false
         d.settingsChanged={ [weak self] in self?.configure() }
         d.openWindow={ [weak self] in self?.show() }
@@ -95,8 +95,8 @@ final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDele
         if d.data.menu,item == nil {
             item=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
             let b=item?.button
-            b?.image=NSImage(systemSymbolName:"rectangle.on.rectangle",accessibilityDescription:"Agent Desk")
-            b?.toolTip="Agent Desk";b?.target=self;b?.action=#selector(toggle)
+            b?.image=NSImage(systemSymbolName:"rectangle.on.rectangle",accessibilityDescription:"Thread Board")
+            b?.toolTip="Thread Board";b?.target=self;b?.action=#selector(toggle)
         } else if !d.data.menu,let i=item {NSStatusBar.system.removeStatusItem(i);item=nil}
     }
     @objc func toggle(){

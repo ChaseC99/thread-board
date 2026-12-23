@@ -22,7 +22,7 @@ struct HookSetup:View {
         let installed=Hooks.installed
         LabeledContent("Live activity"){
             Button(installed ? "Remove Hooks…":"Set Up Hooks…"){confirm=true}
-                .confirmationDialog(installed ? "Remove the Agent Desk hook definitions? History refresh will continue.":"Add five local hooks to ~/.codex/hooks.json?",isPresented:$confirm){
+                .confirmationDialog(installed ? "Remove the Thread Board hook definitions? History refresh will continue.":"Add five local hooks to ~/.codex/hooks.json?",isPresented:$confirm){
                     Button(installed ? "Remove Hooks":"Add Hooks"){
                         do {
                             if installed {
@@ -35,7 +35,7 @@ struct HookSetup:View {
                             d.trusted = -1;d.refresh(true)
                         } catch{d.error=error.localizedDescription}
                     }
-                } message:{Text("Agent Desk stores only the latest event, time and turn ID per chat. Codex requires your review before hooks run.")}
+                } message:{Text("Thread Board stores only the latest event, time and turn ID per chat. Codex requires your review before hooks run.")}
         }
     }
 }

@@ -1,14 +1,18 @@
-# Agent Desk
+# Thread Board
 
-This is a local, ad hoc signed SwiftUI utility for this Mac. Launch ~/Applications/Agent Desk.app. Click the overlapping windows icon in the menu bar and choose Open Agent Desk. With the app focused, ⇧⌘M opens the menu, ⌘G groups selected tasks, and ⌘R refreshes. Click a menu task or anywhere on a main window task row to open a local Codex chat. Right-click for local actions, including Archive. Drag to a sidebar group or use Move to. Right-click a sidebar group to rename it or ungroup its tasks.
+This is a local, ad hoc signed SwiftUI utility for this Mac. Launch ~/Applications/Thread Board.app. Click the overlapping windows icon in the menu bar and choose Open Thread Board. With the app focused, ⇧⌘M opens the menu, ⌘G groups selected tasks, and ⌘R refreshes. Click a menu task or anywhere on a main window task row to open a local Codex chat. Right-click for local actions, including Archive. Drag to a sidebar group or use Move to. Right-click a sidebar group to rename it or ungroup its tasks.
 
 ## Status and privacy
 
-Agent Desk uses the installed Codex App Server over its own stdio connection. It lists the current account’s 30 most recently updated local interactive chats on startup and during recent activity, and retains previously discovered rows. Settings can import up to 100 recent chats. The list is local and is not automatically cleared when Codex changes accounts or archives a thread. Hidden project filters and aliases use the checkout folder name. Identically named folders share settings. The app has no cloud chat feed.
+Thread Board uses the installed Codex App Server over its own stdio connection. It lists the current account’s 30 most recently updated local interactive chats on startup and during recent activity, and retains previously discovered rows. Settings can import up to 100 recent chats. The list is local and is not automatically cleared when Codex changes accounts or archives a thread. Hidden project filters and aliases use the checkout folder name. Identically named folders share settings. The app has no cloud chat feed.
 
 The app asks for latest turn metadata with itemsView set to notLoaded. It ignores server previews. It never resumes threads or sends prompts. A separate server cannot see the desktop's runtime directly. Finished means a completed turn or Stop event. Stopped includes interruptions and failures. Archive is a local dismissal keyed to the last turn. A different turn restores the task by default.
 
 In Codex Settings → Hooks review the five commands pointing at ~/Applications/Agent Desk.app/Contents/MacOS/Observe. They are global to local Codex. Their input can include sensitive message or tool data. The helper discards that content and keeps one record per chat containing event, time and turn ID. UserPromptSubmit and PreModelRequest indicate activity. PermissionRequest is an approval hint that expires after five minutes or on another event. There is no general hook for all unanswered questions. Running goes unknown after 15 minutes without fresh evidence. Stale or disconnected history also gives unknown. Hooks do not reconstruct past approvals. Notifications and login launch start off.
+
+## Compatibility
+
+Thread Board keeps its original bundle identifier, local data folder and window preference to preserve settings. Existing trusted Codex commands use a hidden compatibility link at `~/Applications/Agent Desk.app` pointing to `Thread Board.app` in the same folder. For a fresh install, create this link before enabling hooks with `ln -s "Thread Board.app" "$HOME/Applications/Agent Desk.app"` if the old path is unused. On uninstall, remove the link after removing hooks.
 
 ## Storage and removal
 
@@ -16,7 +20,7 @@ Settings → Remove Hooks removes only an exact match for the app's hook file. I
 
 ## Build and checks
 
-Run bash build.sh from this folder. The output is build/Agent Desk.app. The existing icon is included. To regenerate it, run swift Icon.swift then iconutil -c icns Desk.iconset. Quit before replacing the installed bundle. Keep its location fixed for Codex and review the hook definitions if they change.
+Run bash build.sh from this folder. The output is build/Thread Board.app. The existing icon is included. To regenerate it, run swift Icon.swift then iconutil -c icns Desk.iconset. Quit before replacing the installed bundle. Keep its location fixed for Codex and review the hook definitions if they change.
 
 Run swiftc Feed.swift Store.swift Hooks.swift test/main.swift -o test/check && test/check for model and local history checks. Run bash test/observer.sh to test the installed helper with a unique disposable identifier. The tests do not message any agents.
 
