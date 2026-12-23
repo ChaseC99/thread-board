@@ -434,13 +434,16 @@ final class BoardTests {
         relaunched.ingest([later])
         #expect(relaunched.checkmark(later) == .unopened, "the current chat resets on relaunch")
         let unknown = UUID().uuidString
+        try writeHook(unknown, .init(turn: "new", event: "UserPromptSubmit", time: stamp - 2))
+        board.events()
+        #expect(board.isCurrent(live), "a hook alone cannot establish that the session is a chat")
         try writeHook(unknown, .init(turn: "new", event: "PreModelRequest", time: stamp, promptAt: stamp - 2))
         try writeHook(current.id, .init(turn: "after", event: "Stop", time: stamp - 1))
         board.events()
         let after = try #require(board.data.tasks[current.id])
-        #expect(
-            after.activity?.turn == "after" && board.checkmark(after) == .unopened && board.data.tasks[unknown] == nil,
-            "new chat clears focus before history discovery")
+        #expect(board.isCurrent(after) && board.data.tasks[unknown] == nil)
+        #expect(after.activity?.turn == "after" && board.checkmark(after) == .opened,
+            "background sessions cannot change which replies count as opened")
         #expect(board.pendingLookups.isEmpty, "new chats wait while both lists are closed")
         board.menuVisible = true
         #expect(board.pendingLookups[unknown] == 0)
@@ -448,9 +451,31 @@ final class BoardTests {
         #expect(board.pendingLookups.isEmpty, "closing before a scheduled lookup defers it again")
         board.data.notify = true
         #expect(board.pendingLookups.isEmpty, "ordinary hooks do not need a background lookup")
-        try writeHook(unknown, .init(turn: "new", event: "PermissionRequest", time: stamp + 1))
+        try writeHook(unknown, .init(turn: "new", event: "PermissionRequest", time: stamp + 1, promptAt: stamp - 2))
         board.events()
         #expect(board.pendingLookups == [unknown: 0], "only the approval needs metadata for its alert")
+        board.ingestHistory([])
+        #expect(board.isCurrent(after), "an unsuccessful history lookup leaves the highlight alone")
+        board.ingestHistory([Entry(id: unknown, title: "New", path: "/a", updated: stamp)])
+        #expect(board.data.tasks[unknown]?.lastPromptAt == stamp - 2, "discovery applies the cached prompt")
+        #expect(!board.isCurrent(after), "a confirmed new chat clears the highlight")
+        #expect(board.checkmark(after) == .unopened, "the send preceded the reply even though discovery came later")
+    }
+
+    @Test func delayedDiscoveryRespectsLaterClicks() throws {
+        let stamp = Date.now.timeIntervalSince1970
+        let events = root.appendingPathComponent("Events")
+        try FileManager.default.createDirectory(at: events, withIntermediateDirectories: true)
+        board.ingest([other])
+        board.open(other, at: stamp - 5, using: { _ in true })
+        let chat = Entry(id: UUID().uuidString, title: "New", path: "/a", updated: stamp)
+        let hook = Activity(turn: "new", event: "Interrupt", time: stamp, promptAt: stamp - 3)
+        try JSONEncoder().encode(hook).write(to: events.appendingPathComponent(chat.id + ".json"))
+        board.events()
+        #expect(board.isCurrent(other), "an interrupted session with a prompt isn't enough to clear the highlight")
+        board.open(other, at: stamp - 1, using: { _ in true })
+        board.ingestHistory([chat])
+        #expect(board.isCurrent(other), "the click came after the send but before discovery")
     }
 
     @Test func approvalDeadline() throws {

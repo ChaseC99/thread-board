@@ -24,7 +24,9 @@ The optional hooks report activity across local Codex sessions. They can receive
 - A **green checkmark** marks an unopened reply. Open a chat from Thread Board to turn its checkmark gray. New replies in that chat also finish gray, even if a reply was already running when you opened it. Both colors expire one hour after completion.
 - A collapsed group keeps a green checkmark while any recent reply in it is unopened. Requests and running tasks take priority over checkmarks.
 
-A subtle gray background highlights the last chat you opened through Thread Board, both on the board and in the menu bar. The highlight moves when you open another chat through Thread Board. It clears when Thread Board detects a message you sent elsewhere or when you quit Thread Board. Switching chats directly in Codex without sending a message is invisible to Thread Board.
+The board and menu bar highlight the last chat you opened through Thread Board. Opening another row moves the highlight. Opening **New chat** or a project shortcut, switching chats in Codex, and sending a follow-up in the highlighted chat all leave it in place.
+
+The highlight clears when you send a message in a different chat or quit Thread Board. For an unfamiliar chat, Thread Board waits for Codex history to confirm it before clearing the highlight. Background sessions that never appear in history leave it alone.
 
 ## History and privacy
 

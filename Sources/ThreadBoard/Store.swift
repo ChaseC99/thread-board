@@ -157,7 +157,7 @@ final class Desk {
     var selected = "all"
     var selection=Set<String>()
     var query=""
-    private var currentChat:(id:String, since:Double)?
+    private var currentChat: (id: String, since: Double, autoOpened: Activity?)?
     func isCurrent(_ entry:Entry)->Bool {currentChat?.id == entry.id}
     var settingsChanged:(()->Void)?
     var openWindow:(()->Void)?
@@ -346,7 +346,7 @@ final class Desk {
                   time > chat.since, time > (data.tasks[id]?.lastPromptAt ?? 0) else { return }
             leftAt=min(leftAt ?? time,time)
         }
-        for (id,time) in promptTimes {
+        for (id,time) in promptTimes where data.tasks[id] != nil {
             noteSend(id,time)
             next.tasks[id]?.notePrompt(time)
         }
@@ -356,13 +356,19 @@ final class Desk {
             next.ingest(entry)
             if data.tasks[entry.id] != next.tasks[entry.id] {changes+=1}
         }
-        if let chat=currentChat {
-            if let entry=next.tasks[chat.id], next.done[chat.id]==nil,
-               let reply=entry.activity, entry.status(true,now) == .finished,
-               reply.time < (leftAt ?? .infinity) {
-                next.markOpened(chat.id,turn:reply.turn)
+        if let chat = currentChat {
+            // Discovery can confirm a send that preceded an automatically opened reply.
+            if let leftAt, let reply = chat.autoOpened, reply.time >= leftAt,
+               next.openedTurns?[chat.id] == reply.turn {
+                next.openedTurns?[chat.id] = nil
             }
-            if leftAt != nil {currentChat=nil}
+            if let entry = next.tasks[chat.id], next.done[chat.id] == nil,
+               let reply = entry.activity, entry.status(true, now) == .finished,
+               reply.time < (leftAt ?? .infinity), next.openedTurns?[chat.id] != reply.turn {
+                next.markOpened(chat.id, turn: reply.turn)
+                currentChat?.autoOpened = reply
+            }
+            if leftAt != nil { currentChat = nil }
         }
         if next != data {data=next}
         return changes
@@ -421,13 +427,18 @@ final class Desk {
             sessionFiles = files
             online = feed.process.isRunning
             last = .now
-            let changes = ingest(list.map(reconcile), promptTimes: backfill)
+            let changes = ingestHistory(list, backfill: backfill)
             if force && checking && queuedLimit == nil {
                 checkUsage(true)
                 finish(changes == 0 ? "Up to date · \(list.count) checked" : "Updated \(changes) of \(list.count) chats")
             }
             tick()
         }
+    }
+
+    @discardableResult
+    func ingestHistory(_ rows: [Entry], backfill: [String: Double] = [:]) -> Int {
+        ingest(rows.map(reconcile), promptTimes: backfill)
     }
 
     private func reconcile(_ row: Entry) -> Entry {
@@ -450,7 +461,7 @@ final class Desk {
     }
     func events(){
         let time=Date().timeIntervalSince1970
-        var updates=[Entry](), prompts=[String:Double]()
+        var updates = [Entry]()
         let queued = pendingLookups.count
         guard let files=try? FileManager.default.contentsOfDirectory(at:eventDirectory,includingPropertiesForKeys:[.contentModificationDateKey]) else{return}
         for url in files where url.pathExtension=="json" {
@@ -459,8 +470,8 @@ final class Desk {
             let event = (data.tasks[id] != nil || time - stamp < 180) ? readEvent(id) : nil
             marks[id] = (stamp, event)
             guard var e=data.tasks[id] else {
-                // A new chat can receive a message before it appears in history.
-                if let chat=currentChat,stamp>=chat.since {prompts[id]=event?.submittedAt}
+                // Temporary sessions also submit prompts. Only count a send once
+                // history returns the chat and reconcile applies its cached hook.
                 if time - stamp < 180 && pending[id] == nil { pending[id] = 0 }
                 continue
             }
@@ -475,7 +486,7 @@ final class Desk {
             }
         }
         if pendingLookups.count > queued { discover() }
-        if !updates.isEmpty || !prompts.isEmpty, ingest(updates, promptTimes: prompts) > 0 { tick() }
+        if !updates.isEmpty, ingest(updates) > 0 { tick() }
     }
     func phase(_ e:Entry)->Phase {
         let p=e.status(online,now,pending:pendingRequests[e.id])
@@ -569,7 +580,7 @@ final class Desk {
     }
     func open(_ e:Entry, at time:Double=Date().timeIntervalSince1970, using launch:(URL)->Bool = NSWorkspace.shared.open){
         guard launch(e.url) else {error="Unable to open Codex.";openWindow?();return}
-        currentChat=(e.id,time)
+        currentChat = (e.id, time, nil)
         guard checkmark(e) == .unopened, let turn=e.activity?.turn,
               data.tasks[e.id]?.activity?.turn==turn else {return}
         data.markOpened(e.id,turn:turn)
