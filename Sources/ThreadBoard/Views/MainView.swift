@@ -116,7 +116,7 @@ struct MainView: View {
             } label: {
                 HStack(spacing: small ? 7 : 11) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(d.title(e)).font(.body.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                        ChatTitle(title: d.title(e), archived: b.archived)
                         if let project = d.project(e) {
                             Text(project).font(small ? .caption : .callout).foregroundStyle(.secondary).lineLimit(1)
                         }

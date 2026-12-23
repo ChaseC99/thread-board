@@ -33,7 +33,9 @@ private struct MenuBlocks: View {
                             d.open(e)
                         } label: {
                             HStack {
-                                Text(d.title(e)).fontWeight(b.group == nil ? .semibold : .regular)
+                                ChatTitle(
+                                    title: d.title(e), archived: b.archived,
+                                    weight: b.group == nil ? .semibold : .regular)
                                 Spacer(minLength: 4)
                                 Badge(phase: d.phase(e), check: d.checkmark(e))
                             }.padding(.leading, b.group == nil ? 10 : 26).padding(.trailing, 7).frame(height: 26)

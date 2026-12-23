@@ -189,6 +189,19 @@ struct OlderSection<Content: View>: View {
     }
 }
 
+struct ChatTitle: View {
+    let title: String
+    let archived: Bool
+    var weight: Font.Weight = .medium
+
+    var body: some View {
+        Text(title)
+            .font(.callout.weight(weight))
+            .foregroundStyle(Color.primary.opacity(archived ? 0.78 : 1))
+            .lineLimit(1)
+    }
+}
+
 struct ChatRowHighlight: ViewModifier {
     let current: Bool
     let hovered: Bool
