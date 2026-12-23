@@ -1,0 +1,156 @@
+import Foundation
+typealias Dict = [String:Any]
+struct Activity:Codable,Equatable {
+    var turn:String, event:String, time:Double
+}
+struct Entry:Identifiable,Codable,Equatable {
+    var id:String, title:String, path:String, updated:Double
+    var activity:Activity?
+    func showCheck(at now:Double)->Bool {
+        guard let a=activity, status(true,now) == .finished else{return false}
+        return now >= a.time && now-a.time < 3600
+    }
+    var project:String { URL(fileURLWithPath:path).lastPathComponent }
+    var url:URL { URL(string:"codex://threads/"+id)! }
+    func status(_ online:Bool, _ now:Double)->Phase {
+        guard online, let a=activity else {return .unknown}
+        switch a.event {
+        case "Stop","completed":return .finished
+        case "failed","interrupted","Interrupt":return .stopped
+        case "PermissionRequest": return now-a.time < 300 ? .attention : .unknown
+        case "UserPromptSubmit","PreModelRequest","inProgress":return now-a.time < 900 ? .running : .unknown
+        default:return .unknown
+        }
+    }
+    mutating func accept(_ a:Activity) {
+        if let b=activity {
+            if b.turn==a.turn {
+                if ["failed","interrupted","completed"].contains(b.event) {return}
+                if a.event=="inProgress" && b.event != "inProgress" {return}
+                if a.event=="completed" && b.event=="Interrupt" {return}
+            } else if b.time > a.time {return}
+        }
+        activity=a
+    }
+}
+enum Phase:Int {
+    case attention,running,finished,stopped,unknown
+    var label:String {["Check approval","Running","Finished","Stopped","Unknown"][rawValue]}
+}
+enum Failure:Error { case offline,unsupported }
+final class Feed {
+    let process=Process(), input=Pipe(), output=Pipe()
+    var buffer=Data(), serial=0
+    func start() throws {
+        let paths=["/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex","/Applications/Codex.app/Contents/Resources/codex","/opt/homebrew/bin/codex","/usr/local/bin/codex"]
+        guard let path=paths.first(where:{FileManager.default.isExecutableFile(atPath:$0)}) else {throw Failure.offline}
+        process.executableURL=URL(fileURLWithPath:path)
+        process.currentDirectoryURL=FileManager.default.homeDirectoryForCurrentUser
+        process.arguments=["app-server","--disable","remote_control","--listen","stdio://"]
+        process.standardInput=input;process.standardOutput=output;process.standardError=FileHandle.nullDevice
+        try process.run()
+        _ = try request("initialize",["clientInfo":["name":"agent_desk","version":"1.0.0"]])
+        try send(["method":"initialized"])
+    }
+    func close(){try? input.fileHandleForWriting.close();if process.isRunning {process.terminate()}}
+    func send(_ obj:Dict)throws {
+        var data=try JSONSerialization.data(withJSONObject:obj);data.append(10)
+        try input.fileHandleForWriting.write(contentsOf:data)
+    }
+    func request(_ method:String,_ params:Dict)throws->Dict {
+        serial+=1
+        let timeout=DispatchWorkItem { [weak self] in if let p=self?.process,p.isRunning {p.terminate()} }
+        DispatchQueue.global().asyncAfter(deadline:.now()+12,execute:timeout)
+        defer {timeout.cancel()}
+        try send(["id":serial,"method":method,"params":params])
+        while true {
+            while !buffer.contains(10) {
+                let d=output.fileHandleForReading.availableData
+                guard !d.isEmpty,buffer.count<32000000 else {throw Failure.offline}
+                buffer.append(d)
+            }
+            let i=buffer.firstIndex(of:10)!
+            let line=buffer.prefix(upTo:i);buffer.removeSubrange(...i)
+            guard let o=try? JSONSerialization.jsonObject(with:line) as? Dict,o["id"] as? Int == serial else {continue}
+            guard let r=o["result"] as? Dict else {throw Failure.unsupported}
+            return r
+        }
+    }
+    var cache=[String:Entry]()
+    var cachedTrust = -1
+    func load(_ limit:Int, _ force:Bool, ids:[String]=[])throws->([Entry],Int) {
+        if !process.isRunning {try start()}
+        var options:Dict=["currentAccountOnly":true,"useStateDbOnly":true,"limit":limit,"sortKey":"updated_at","archived":false,"sourceKinds":["vscode","appServer","cli"]]
+        if !ids.isEmpty {options["includedThreadIds"]=ids;options["limit"]=ids.count}
+        let r=try request("thread/list",options)
+        guard let rows=r["data"] as? [Dict] else {throw Failure.offline}
+        var entries=[Entry]()
+        for row in rows {
+            guard let id=row["id"] as? String,UUID(uuidString:id) != nil,let path=row["cwd"] as? String,let stamp=row["updatedAt"] as? Double else {continue}
+            let title=(row["name"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines)
+            let short=String((title ?? "").prefix(100)).components(separatedBy:"\n")[0]
+            var e=Entry(id:id,title:short.isEmpty ? "Chat · "+id.suffix(6) : short,path:path,updated:stamp)
+            if let old=cache[id],old.updated==stamp,!force,old.status(true,Date().timeIntervalSince1970) == .finished {
+                e.activity=old.activity
+            } else {
+                do {
+                    let result=try request("thread/turns/list",["threadId":id,"limit":1,"itemsView":"notLoaded"])
+                    if let t=(result["data"] as? [Dict])?.first,let turn=t["id"] as? String,let status=t["status"] as? String {
+                        // A separate server can label an active desktop turn interrupted, without an end time.
+                        let end=t["completedAt"] as? Double
+                        let event=(status=="interrupted" && end==nil) ? "unconfirmed":status
+                        e.activity=Activity(turn:turn,event:event,time:end ?? (t["startedAt"] as? Double) ?? stamp)
+                    }
+                } catch Failure.unsupported {}
+            }
+            cache[id]=e;entries.append(e)
+        }
+        if !force && cachedTrust==5 {return (entries,cachedTrust)}
+        var trusted = -1
+        if let result=try? request("hooks/list",["cwds":[]]),let d=result["data"] as? [Dict],let hooks=d.first?["hooks"] as? [Dict] {
+            trusted=hooks.filter{($0["command"] as? String)?.contains("Agent Desk.app/Contents/MacOS/Observe") == true && $0["trustStatus"] as? String == "trusted" && $0["enabled"] as? Bool == true}.count
+        }
+        cachedTrust=trusted;return (entries,trusted)
+    }
+}
+
+
+
+struct UsageWindow:Identifiable {
+    var id:String
+    var remaining:Int
+    var reset:Date?
+    var minutes:Int?
+    func elapsed(_ date:Date)->Double? {
+        guard let reset,let minutes,minutes>0 else{return nil}
+        return min(1,max(0,1-reset.timeIntervalSince(date)/(60*Double(minutes))))
+    }
+    func countdown(_ date:Date)->String {
+        guard let reset else{return "\(remaining)% remaining"}
+        let seconds=reset.timeIntervalSince(date)
+        if seconds<=0 {return "Refreshing usage…"}
+        let h=Int(seconds/3600)
+        return "\(remaining)% remaining, resets in \(h/24)d \(h%24)h"
+    }
+    static func parse(_ response:Dict)->[UsageWindow]{
+        guard let limits=(response["rateLimitsByLimitId"] as? [String:Dict])?["codex"] ?? response["rateLimits"] as? Dict else{return []}
+        return ["primary","secondary"].compactMap{key -> UsageWindow? in
+            guard let w=limits[key] as? Dict,let used=w["usedPercent"] as? Int else{return nil}
+            let name:String
+            switch w["windowDurationMins"] as? Int {
+            case 10080:name="Weekly"
+            case 1440:name="Daily"
+            case let n? where n>0:name=n%60==0 ? "\(n/60) hours":"\(n) min"
+            default:name=key.capitalized
+            }
+            return UsageWindow(id:name,remaining:max(0,min(100,100-used)),reset:(w["resetsAt"] as? Double).map(Date.init(timeIntervalSince1970:)),minutes:w["windowDurationMins"] as? Int)
+        }
+    }
+}
+extension Feed {
+    func readUsage()throws->([UsageWindow],Bool?) {
+        if !process.isRunning {try start()}
+        let r=try request("account/rateLimits/read",[:])
+        return (UsageWindow.parse(r),r["ordinaryUsageAllowed"] as? Bool)
+    }
+}

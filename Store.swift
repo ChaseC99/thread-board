@@ -1,0 +1,326 @@
+import SwiftUI
+import UserNotifications
+import ServiceManagement
+
+struct Folder:Codable,Identifiable,Hashable { var id=UUID().uuidString;var name:String }
+struct StateFile:Codable,Equatable {
+    var restoredAt:[String:Double]?
+    var tasks=[String:Entry](),groups=[Folder](),membership=[String:String](),aliases=[String:String](),projects=[String:String](),hidden=Set<String>(),done=[String:String]()
+    var expand=true,menu=true,dock=false,resurface=true,notify=false
+    mutating func ingest(_ e:Entry) {
+        if resurface,let last=done[e.id],let turn=e.activity?.turn,turn != last,(!last.isEmpty || e.updated > (tasks[e.id]?.updated ?? 0)) {done[e.id]=nil}
+        tasks[e.id]=e
+    }
+}
+struct TaskBlock:Identifiable {
+    var group:Folder?; var items:[Entry] = []
+    var automatic=false
+    var id:String {(automatic ? "aged-":"")+(group?.id ?? items[0].id)}
+}
+let home=FileManager.default.homeDirectoryForCurrentUser
+let support=home.appendingPathComponent("Library/Application Support/Agent Desk")
+final class Desk:ObservableObject {
+    private let requests=DispatchQueue(label:"local.agentdesk.reads",qos:.utility)
+    @Published var usage=[UsageWindow]()
+    @Published var usageBusy=false
+    @Published var usageAllowed:Bool?
+    var lastUsage:Date?
+    func checkUsage(_ force:Bool=false){
+        if !force,let lastUsage,Date().timeIntervalSince(lastUsage)<60 {return}
+        guard !usageBusy else{return}
+        usageBusy=true
+        let reader=feed
+        requests.async {
+            let result=try? reader.readUsage()
+            DispatchQueue.main.async {
+                self.lastUsage=Date()
+                self.usage=result?.0 ?? []
+                self.usageAllowed=result?.1
+                self.usageBusy=false
+            }
+        }
+    }
+    @Published var data=StateFile() {didSet{if oldValue != data {save()}}}
+    @Published var now=Date().timeIntervalSince1970
+    @Published var last:Date?
+    @Published var trusted = -1
+    @Published var error=""
+    @Published var online=false
+    @Published var selected="all"
+    @Published var selection=Set<String>()
+    @Published var query=""
+    var settingsChanged:(()->Void)?
+    var openWindow:(()->Void)?
+    let file=support.appendingPathComponent("tasks.json")
+    var feed=Feed(),busy=false,limit=30
+    var timer:Timer?,pulse:Timer?
+    var watcher:DispatchSourceFileSystemObject?
+    var debounce:DispatchWorkItem?
+    var reconcile:DispatchWorkItem?
+    @Published var checking=false
+    @Published var result=""
+    var feedback=0
+    func manualRefresh(){
+        checkUsage(true)
+        feedback+=1;checking=true;result="Refreshing…"
+        refresh(true)
+    }
+    func finish(_ message:String){
+        let token=feedback
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.45){
+            guard self.feedback==token else{return}
+            self.checking=false;self.result=message
+            DispatchQueue.main.asyncAfter(deadline:.now()+4){
+                if self.feedback==token {self.result=""}
+            }
+        }
+    }
+    func watch(){
+        let dir=support.appendingPathComponent("Events")
+        try? FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let fd=Darwin.open(dir.path,O_EVTONLY | O_CLOEXEC)
+        guard fd>=0 else{return}
+        let source=DispatchSource.makeFileSystemObjectSource(fileDescriptor:fd,eventMask:[.write,.rename,.delete],queue:.main)
+        source.setCancelHandler{Darwin.close(fd)}
+        source.setEventHandler{[weak self] in
+            guard let self else{return}
+            let flags=self.watcher?.data ?? []
+            if flags.contains(.rename) || flags.contains(.delete){self.watcher?.cancel();self.watcher=nil;self.watch()}
+            self.debounce?.cancel()
+            let task=DispatchWorkItem{[weak self] in self?.events()}
+            self.debounce=task
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.12,execute:task)
+        }
+        watcher=source;source.resume()
+    }
+    func afterEvent(){
+        reconcile?.cancel()
+        let task=DispatchWorkItem{[weak self] in
+            guard let self else{return}
+            if self.busy {self.afterEvent()} else {self.refresh()}
+        }
+        reconcile=task;DispatchQueue.main.asyncAfter(deadline:.now()+1.2,execute:task)
+    }
+    func tick(){
+        let time=Date().timeIntervalSince1970
+        now=time
+        if last != nil && !feed.process.isRunning {online=false}
+        pulse?.invalidate()
+        let phaseDelay=data.tasks.values.compactMap{e->Double? in
+            guard let a=e.activity else{return nil}
+            let seconds:Double
+            switch e.status(true,time){
+            case .attention:seconds=300
+            case .running:seconds=900
+            case .finished:guard e.showCheck(at:time) else{return nil};seconds=3600
+            default:return nil
+            }
+            return max(0.1,a.time+seconds-time)
+        }.min() ?? 150
+        let ageDelay=data.tasks.values.map{ageStamp($0)+3600-time}.filter{$0>0}.min() ?? 150
+        let delay=min(ageDelay,phaseDelay)
+        pulse=Timer.scheduledTimer(withTimeInterval:min(150,delay+0.05),repeats:false){[weak self] _ in self?.tick()}
+    }
+    func showCheck(_ entry:Entry)->Bool {
+        online && data.done[entry.id]==nil && entry.showCheck(at:now)
+    }
+    var marks=[String:Double]()
+    var valid=true
+    var pendingImport=false
+    init(){
+        try? FileManager.default.createDirectory(at:support,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        if FileManager.default.fileExists(atPath:file.path) {
+            do { data=try JSONDecoder().decode(StateFile.self,from:Data(contentsOf:file)) }
+            catch {valid=false;self.error="Cannot read tasks.json. Saving paused to preserve it."}
+        }
+    }
+    func save(){
+        guard valid else{return}
+        do {try JSONEncoder().encode(data).write(to:file,options:.atomic)}
+        catch {self.error="Could not save your task list."}
+    }
+    func start(){
+        watch()
+        refresh(true)
+        events()
+    }
+    var lastHook=0.0
+    var pending=[String:Int]()
+    var discovery:DispatchWorkItem?
+    func planSync(_ stamp:Double){
+        lastHook=max(lastHook,stamp)
+        guard timer==nil else{return}
+        let delay=lastHook+180-Date().timeIntervalSince1970
+        guard delay>0 else{return}
+        timer=Timer.scheduledTimer(withTimeInterval:min(60,delay),repeats:false){[weak self] _ in
+            guard let self else{return}
+            self.timer=nil
+            self.refresh()
+            self.planSync(self.lastHook)
+        }
+    }
+    func discover(_ delay:Double=0.15){
+        guard discovery==nil,!pending.isEmpty else{return}
+        let job=DispatchWorkItem{[weak self] in
+            guard let self else{return}
+            self.discovery=nil
+            guard !self.pending.isEmpty else{return}
+            if self.busy {self.discover(0.35);return}
+            self.refresh(false,ids:Array(self.pending.keys.prefix(100)))
+        }
+        discovery=job
+        DispatchQueue.main.asyncAfter(deadline:.now()+delay,execute:job)
+    }
+    func completeLookup(_ ids:[String],_ found:Set<String>){
+        guard !ids.isEmpty else{return}
+        let delays=[1.0,3,8,20]
+        var delay=20.0
+        for id in ids {
+            let i=pending[id] ?? 0
+            if found.contains(id) || i>=delays.count {pending[id]=nil}
+            else {pending[id]=i+1;delay=min(delay,delays[i])}
+        }
+        discover(delay)
+    }
+    func refresh(_ force:Bool=false,ids:[String]=[]){
+        guard !busy else{if force {pendingImport=true};return};busy=true
+        let size=limit,reader=feed
+        requests.async {
+            let snapshot=try? reader.load(size,force,ids:ids)
+            DispatchQueue.main.async {
+                self.busy=false
+                guard let (list,count)=snapshot else {self.online=false;reader.close();self.feed=Feed();self.completeLookup(ids,[]);self.pendingImport=false;if self.checking {self.finish("Refresh failed")};return}
+                self.trusted=count; self.online=true;if ids.isEmpty {self.last=Date()}
+                self.completeLookup(ids,Set(list.map(\.id)))
+                var next=self.data
+                for var entry in list {
+                    if entry.activity == nil,let old=next.tasks[entry.id]?.activity, old.time >= entry.updated,["PreModelRequest","UserPromptSubmit","PermissionRequest","Stop","Interrupt"].contains(old.event){entry.activity=old}
+                    if let old=next.tasks[entry.id]?.activity,let fresh=entry.activity,
+                        old.turn != fresh.turn,old.time > fresh.time,old.time > entry.updated+1 {entry.activity=old}
+                    self.applyEvent(&entry)
+                    next.ingest(entry)
+                }
+                let changes=list.filter{self.data.tasks[$0.id] != next.tasks[$0.id]}.count
+                if self.data != next {self.data=next}
+                if force && self.checking {self.finish(changes==0 ? "Up to date · \(list.count) checked":"Updated \(changes) of \(list.count) chats")}
+                self.events()
+                self.tick()
+                if size>30 && ids.isEmpty {self.limit=30}
+                if self.pendingImport {self.pendingImport=false;self.refresh(true)}
+            }
+        }
+    }
+    func applyEvent(_ e:inout Entry){
+        let url=support.appendingPathComponent("Events/"+e.id+".json")
+        guard let d=try? Data(contentsOf:url),let event=try? JSONDecoder().decode(Activity.self,from:d) else {return}
+        e.accept(event)
+    }
+    func events(){
+        let time=Date().timeIntervalSince1970
+        var changed=false
+        defer {if changed {tick()}}
+        let dir=support.appendingPathComponent("Events")
+        guard let files=try? FileManager.default.contentsOfDirectory(at:dir,includingPropertiesForKeys:[.contentModificationDateKey]) else{return}
+        for url in files where url.pathExtension=="json" {
+            let id=url.deletingPathExtension().lastPathComponent
+            guard UUID(uuidString:id) != nil,let stamp=try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970,marks[id] != stamp else {continue}
+            marks[id]=stamp
+            if time-stamp < 180 {planSync(stamp)}
+            guard var e=data.tasks[id] else {
+                if time-stamp<180 && pending[id]==nil {pending[id]=0;discover()}
+                continue
+            }
+            applyEvent(&e)
+            if e != data.tasks[id] {data.ingest(e);changed=true}
+            if ["Stop","Interrupt"].contains(e.activity?.event ?? "") && time-stamp<10 {afterEvent()}
+            if data.notify && !data.hidden.contains(e.project) && e.activity?.event=="PermissionRequest" && time-stamp<5 {
+                let c=UNMutableNotificationContent();c.title="Check approval in Codex";c.body=title(e)
+                UNUserNotificationCenter.current().add(.init(identifier:id,content:c,trigger:nil))
+            }
+        }
+    }
+    func phase(_ e:Entry)->Phase {
+        let p=e.status(online,now)
+        if (p == .running || p == .attention) && NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").isEmpty {return .unknown}
+        return p
+    }
+    func title(_ e:Entry)->String {data.aliases[e.id] ?? e.title}
+    func project(_ e:Entry)->String {data.projects[e.project] ?? e.project}
+    func ageStamp(_ e:Entry)->Double {max(e.activity?.time ?? e.updated,data.restoredAt?[e.id] ?? 0)}
+    func restore(_ e:Entry){
+        var next=data
+        next.done[e.id]=nil
+        var dates=next.restoredAt ?? [:]
+        dates[e.id]=Date().timeIntervalSince1970
+        next.restoredAt=dates
+        data=next
+        selection.remove(e.id)
+    }
+    func older(_ b:TaskBlock)->Bool {
+        b.items.allSatisfy { e in
+            let p=phase(e)
+            return p != .attention && p != .running && now-ageStamp(e)>=3600
+        }
+    }
+    func summary(_ b:TaskBlock)->Phase {
+        b.items.map(phase).min(by:{$0.rawValue<$1.rawValue}) ?? .unknown
+    }
+    func blocks(menu:Bool=false)->[TaskBlock] {
+        let key=menu ? "all":selected
+        if key=="done" {
+            let archived=filtered("done",query)
+            let aged=filtered("all","").filter(older)
+            let ids=Set(aged.flatMap{$0.items.map(\.id)})
+            let matching=filtered("all",query).filter{ids.contains($0.items[0].id)}
+            return archived+matching.map{TaskBlock(group:$0.group,items:$0.items,automatic:true)}
+        }
+        return filtered(key,query,menu)
+    }
+    private func filtered(_ key:String,_ query:String,_ menu:Bool=false)->[TaskBlock]{
+        let q=menu ? "":query.trimmingCharacters(in:.whitespacesAndNewlines)
+        let rows=data.tasks.values.filter{e in
+            let g=data.membership[e.id]
+            guard !data.hidden.contains(e.project),(data.done[e.id] != nil)==(key=="done"),
+                  key=="all" || key=="done" || key==g || (key=="loose" && g==nil) else{return false}
+            let group=data.groups.first{$0.id==g}?.name ?? ""
+            return q.isEmpty || [title(e),e.title,project(e),group,e.path].contains{$0.localizedCaseInsensitiveContains(q)}
+        }
+        let rank=Dictionary(uniqueKeysWithValues:rows.map{($0.id,phase($0).rawValue)})
+        func before(_ a:Entry,_ b:Entry)->Bool {
+            (rank[a.id]!, -(a.activity?.time ?? a.updated),a.id)<(rank[b.id]!, -(b.activity?.time ?? b.updated),b.id)
+        }
+        let map=Dictionary(grouping:rows){data.membership[$0.id] ?? $0.id}
+        return map.map{ k,items in
+            TaskBlock(group:items.count==1 && menu ? nil:data.groups.first{$0.id==k},items:items.sorted(by:before))
+        }.sorted{a,b in
+            let x=older(a), y=older(b)
+            if x != y {return !x}
+            return before(a.items[0],b.items[0])
+        }
+    }
+    func dismiss(_ e:Entry){data.done[e.id]=e.activity?.turn ?? "";selection.remove(e.id)}
+    func move(_ ids:Set<String>,_ group:String?){
+        var next=data
+        for id in ids where next.tasks[id] != nil {next.membership[id]=group}
+        data=next
+    }
+    func open(_ e:Entry){
+        guard NSWorkspace.shared.open(e.url) else {error="Unable to open Codex.";openWindow?();return}
+    }
+    func copy(_ e:Entry){NSPasteboard.general.clearContents();NSPasteboard.general.setString(e.url.absoluteString,forType:.string)}
+    func edit(_ caption:String,_ value:String,allowEmpty:Bool=false)->String?{
+        openWindow?()
+        let a=NSAlert();a.messageText=caption;a.addButton(withTitle:"Save");a.addButton(withTitle:"Cancel")
+        let field=NSTextField(string:value);field.frame=NSRect(x:0,y:0,width:300,height:24);a.accessoryView=field;a.window.initialFirstResponder=field
+        guard a.runModal() == .alertFirstButtonReturn else{return nil}
+        let s=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+        return s.isEmpty && !allowEmpty ? nil:s
+    }
+    func group(_ ids:Set<String>){
+        guard let name=edit("New Group","New Group") else{return}
+        let g=Folder(name:name);data.groups.append(g);move(ids,g.id);selected=g.id;query=""
+    }
+    func alias(_ e:Entry){
+        if let s=edit("Local task name",title(e),allowEmpty:true){data.aliases[e.id]=s.isEmpty || s==e.title ? nil:s}
+    }
+}

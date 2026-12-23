@@ -1,0 +1,14 @@
+.DS_Store
+/build/
+/previous-*/
+/protocol/
+/Desk.iconset/
+/test/Scoped.swift
+/test/check
+/test/discovery
+/test/inspect
+/test/protocol
+/test/reads
+/test/receipts
+/test/scoped
+/test/watch
