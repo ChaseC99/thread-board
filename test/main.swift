@@ -108,6 +108,7 @@ d.online=true; d.now=11;d.data.done=[:]
 d.data.ingest(recent)
 check(d.checkmark(recent) == .unopened,"green on completion")
 d.open(recent,using:{_ in false})
+check(!d.isCurrent(recent),"a failed open does not highlight a chat")
 check(d.checkmark(recent) == .unopened,"failed launch keeps check green")
 d.open(recent,using:{$0 == recent.url})
 check(d.checkmark(recent) == .opened,"gray after successful launch")
@@ -127,11 +128,84 @@ check(d.checkmark(pair) == .opened,"group turns gray after all are opened")
 var nextTurn=recent
 nextTurn.activity=Activity(turn:"2",event:"PreModelRequest",time:11)
 d.data.ingest(nextTurn)
-d.open(nextTurn,using:{_ in true})
+d.open(nextTurn,at:11,using:{_ in true})
+check(d.isCurrent(nextTurn) && !d.isCurrent(second),"highlight follows the last opened chat even while running")
 nextTurn.activity=Activity(turn:"2",event:"Stop",time:12)
-d.data.ingest(nextTurn)
+d.ingest([nextTurn])
 d.now=13
-check(d.checkmark(nextTurn) == .unopened,"opening a running thread does not mark the next reply opened")
+check(d.checkmark(nextTurn) == .opened,"a running chat finishes gray while current")
+do {
+    let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let events=root.appendingPathComponent("Events")
+    try FileManager.default.createDirectory(at:events,withIntermediateDirectories:true)
+    defer {try? FileManager.default.removeItem(at:root)}
+    let board=Desk(support:root)
+    board.online=true
+    board.now=50
+    board.ingest([recent,second])
+    board.open(recent,at:12,using:{_ in true})
+    var current=recent, elsewhere=second
+    current.accept(.init(turn:"follow-up",event:"UserPromptSubmit",time:13))
+    board.ingest([current])
+    elsewhere.accept(.init(turn:"old",event:"Stop",time:14,promptAt:11))
+    board.ingest([elsewhere])
+    board.open(elsewhere,at:15,using:{_ in false})
+    check(board.isCurrent(current) && !board.isCurrent(elsewhere),"same-chat sends, stale hooks and failed launches preserve the highlight")
+    current.accept(.init(turn:"follow-up",event:"Stop",time:16,promptAt:13))
+    board.ingest([current])
+    check(board.checkmark(current) == .opened,"same-chat sends, delayed events and failed launches keep the current chat")
+    check(board.checkmark(elsewhere) == .unopened,"background replies stay green")
+    elsewhere.accept(.init(turn:"new",event:"UserPromptSubmit",time:17))
+    board.ingest([elsewhere])
+    check(!board.isCurrent(current) && !board.isCurrent(elsewhere),"sending elsewhere clears the highlight")
+    check(board.checkmark(current) == .opened,"sending elsewhere preserves earlier gray replies")
+    current.accept(.init(turn:"later",event:"Stop",time:19,promptAt:18))
+    elsewhere.accept(.init(turn:"new",event:"Stop",time:20))
+    board.ingest([current,elsewhere])
+    check(board.checkmark(current) == .unopened && board.checkmark(elsewhere) == .unopened,"sending elsewhere clears focus without picking a new chat")
+
+    board.open(current,at:21,using:{_ in true})
+    board.open(elsewhere,at:22,using:{_ in true})
+    current.activity = .init(turn:"background",event:"completed",time:23)
+    elsewhere.activity = .init(turn:"history",event:"completed",time:24)
+    board.ingest([current,elsewhere])
+    check(board.checkmark(current) == .unopened && board.checkmark(elsewhere) == .opened,"only the last successful click gets gray history replies")
+    current.accept(.init(turn:"another",event:"Stop",time:27,promptAt:25))
+    elsewhere.activity = .init(turn:"late",event:"completed",time:26)
+    board.ingest([elsewhere,current])
+    check(board.checkmark(elsewhere) == .unopened,"coalesced send clears focus before a later completion in the same batch")
+    board.open(current,at:28,using:{_ in true})
+    current.activity = .init(turn:"early",event:"completed",time:29)
+    elsewhere.lastPromptAt=30
+    board.ingest([elsewhere,current])
+    check(board.checkmark(current) == .opened,"a reply before a history-only send stays gray regardless of row order")
+    current.activity = .init(turn:"late",event:"completed",time:31)
+    board.ingest([current])
+    check(board.checkmark(current) == .unopened,"history-only send cleared focus")
+    board.open(current,at:32,using:{_ in true})
+    func writeHook(_ id:String,_ activity:Activity) throws {
+        try JSONEncoder().encode(activity).write(to:events.appendingPathComponent(id+".json"),options:.atomic)
+    }
+    let stamp=Date().timeIntervalSince1970
+    try writeHook(current.id,.init(turn:"live",event:"Stop",time:stamp-3,promptAt:stamp-4))
+    board.events()
+    let live=board.data.tasks[current.id]!
+    check(live.activity?.turn=="live" && board.checkmark(live) == .opened,"a live completion finishes gray in the current chat")
+    let relaunched=Desk(support:root)
+    relaunched.online=true
+    check(!relaunched.isCurrent(live),"relaunch clears the highlight")
+    check(relaunched.checkmark(live) == .opened,"automatic gray checkmarks persist")
+    var later=live
+    later.accept(.init(turn:"later",event:"Stop",time:stamp-2))
+    relaunched.ingest([later])
+    check(relaunched.checkmark(later) == .unopened,"the current chat resets on relaunch")
+    let unknown=UUID().uuidString
+    try writeHook(unknown,.init(turn:"new",event:"PreModelRequest",time:stamp,promptAt:stamp-2))
+    try writeHook(current.id,.init(turn:"after",event:"Stop",time:stamp-1))
+    board.events()
+    let after=board.data.tasks[current.id]!
+    check(after.activity?.turn=="after" && board.checkmark(after) == .unopened && board.data.tasks[unknown]==nil,"new chat clears focus before history discovery")
+}
 d.now=3612
 check(d.checkmark(pair) == .hidden && d.checkmark(nextTurn) == .hidden,"both check colors expire")
 d.now=13

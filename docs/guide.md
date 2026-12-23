@@ -19,8 +19,10 @@ The optional hooks report activity across local Codex sessions. They can receive
 ### Status icons
 
 - A **blue raised hand** means an approval may be waiting in Codex. Thread Board keeps the spinner visible for 12 seconds after a permission request, then checks for newer activity before showing the hand or sending an alert. Slow automatic reviews can still appear here. The hand clears on new activity or five minutes after the request.
-- A **green checkmark** marks a new finished reply. Opening the thread from Thread Board turns the checkmark gray. The next finished reply gets a new green checkmark. Both colors expire one hour after completion.
+- A **green checkmark** marks an unopened reply. Open a chat from Thread Board to turn its checkmark gray. New replies in that chat also finish gray, even if a reply was already running when you opened it. Both colors expire one hour after completion.
 - A collapsed group keeps a green checkmark while any recent reply in it is unopened. Requests and running tasks take priority over checkmarks.
+
+A subtle gray background highlights the last chat you opened through Thread Board, both on the board and in the menu bar. The highlight moves when you open another chat through Thread Board. It clears when Thread Board detects a message you sent elsewhere or when you quit Thread Board. Switching chats directly in Codex without sending a message is invisible to Thread Board.
 
 ## History and privacy
 
@@ -30,7 +32,7 @@ Thread Board reads local thread metadata through the installed Codex app server.
 - **Missing threads** — Settings can import up to 100 recent chats for the current account. Hosted chats are excluded. Check **Older** for threads inactive for an hour. A group moves there when all its threads are inactive.
 - **Unknown status** — Open Codex and refresh. History checks pause after three minutes without hook activity. A running indicator expires after 15 minutes without fresh evidence.
 
-Thread titles, project paths, groups, settings, event records, and the last finished turn opened from Thread Board stay in `~/Library/Application Support/Agent Desk`. Opening a chat directly in Codex does not change the checkmark. Switching accounts or archiving a thread in Codex does not clear saved rows. Project filters and display names apply to every checkout with the same folder name.
+Thread titles, project paths, groups, settings, event records, and the last turn marked opened per chat stay in `~/Library/Application Support/Agent Desk`. Switching accounts or archiving a thread in Codex does not clear saved rows. Project filters and display names apply to every checkout with the same folder name.
 
 Thread Board treats chats whose working directory matches `~/Documents/Codex/YYYY-MM-DD/<folder>` as chats without a project. They appear without a subtitle, and their folders stay out of project settings.
 

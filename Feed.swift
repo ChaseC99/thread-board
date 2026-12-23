@@ -3,6 +3,7 @@ typealias Dict = [String:Any]
 struct Activity:Codable,Equatable {
     var turn:String, event:String, time:Double
     var promptAt:Double?
+    var submittedAt:Double? {event=="UserPromptSubmit" ? time:promptAt}
 
     // PermissionRequest also fires for automatic reviews. Keep showing progress
     // until the request has gone this long without a newer event.
@@ -47,7 +48,7 @@ struct Entry:Identifiable,Codable,Equatable {
     }
     mutating func accept(_ a:Activity) {
         // A prompt can arrive after history has already established the final status.
-        notePrompt(a.event=="UserPromptSubmit" ? a.time:a.promptAt)
+        notePrompt(a.submittedAt)
         if let b=activity {
             if b.turn==a.turn {
                 if ["failed","interrupted","completed"].contains(b.event) {return}

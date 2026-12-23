@@ -133,6 +133,26 @@ private struct OlderSection<Content:View>:View {
         .onDrop(of:[UTType.plainText],delegate:TaskDrop(targeted:$targeted,perform:archive))
     }
 }
+private struct ChatRowHighlight: ViewModifier {
+    let current: Bool
+    let hovered: Bool
+    var selected = false
+    var compact = false
+
+    private var fill: Color {
+        if selected { return .accentColor.opacity(0.21) }
+        if current { return .primary.opacity(hovered ? 0.12 : 0.08) }
+        guard hovered else { return .clear }
+        return compact ? .accentColor.opacity(0.14) : .primary.opacity(0.05)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background(fill, in: RoundedRectangle(cornerRadius: compact ? 7 : 8))
+            .accessibilityValue(current ? Text("Current chat") : Text(""))
+    }
+}
+
 private struct MenuBlocks:View {
     @ObservedObject var d:Desk
     let blocks:[TaskBlock]
@@ -162,8 +182,10 @@ private struct MenuBlocks:View {
                                 Text(d.title(e)).fontWeight(b.group == nil ? .semibold:.regular)
                                 Spacer(minLength:4);Badge(phase:d.phase(e),check:d.checkmark(e))
                             }.padding(.leading,b.group == nil ? 10:26).padding(.trailing,7).frame(height:26)
-                            .background(hover==e.id ? Color.accentColor.opacity(0.14):.clear,in:RoundedRectangle(cornerRadius:6)).contentShape(Rectangle())
-                        }.buttonStyle(.plain).onHover{hover=$0 ? e.id:nil}
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .modifier(ChatRowHighlight(current:d.isCurrent(e),hovered:hover==e.id,compact:true))
+                            .onHover{hover=$0 ? e.id:nil}
                             .help([d.title(e),d.project(e)].compactMap{$0}.joined(separator:" · "))
                             .onDrag{NSItemProvider(object:e.id as NSString)}
                             .contextMenu{Actions(d:d,e:e,archived:b.archived,compact:true)}
@@ -385,8 +407,10 @@ struct MainView:View {
                     Badge(phase:phase,check:d.checkmark(e)).padding(.trailing,10)
                 }.padding(.leading,(b.group != nil ? 16:0)+(small ? 6:10)).padding(.vertical,small ? 6:9)
                 .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).help(d.title(e)+" · "+phase.label+"\n"+e.path+"\nClick to open · ⌘-click to select")
-        }.background(d.selection.contains(e.id) ? Color.accentColor.opacity(0.21):(hover==e.id ? Color.primary.opacity(0.06):.clear),in:RoundedRectangle(cornerRadius:7))
+            }.buttonStyle(.plain)
+                .modifier(ChatRowHighlight(current:d.isCurrent(e),hovered:hover==e.id,selected:d.selection.contains(e.id)))
+                .help(d.title(e)+" · "+phase.label+"\n"+e.path+"\nClick to open · ⌘-click to select")
+        }
         .onHover{if $0{hover=e.id}else if hover==e.id{hover=nil}}
         .contentShape(Rectangle()).contextMenu{actions(e,archived:b.archived)}
         .onDrag { NSItemProvider(object:(d.selection.contains(e.id) ? d.selection.joined(separator:","):e.id) as NSString) }

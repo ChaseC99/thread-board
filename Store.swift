@@ -11,6 +11,10 @@ struct StateFile:Codable,Equatable {
     var expand=true,menu=true,dock=false,resurface=true,notify=false
     var projectNames:[String] {Set(tasks.values.compactMap(\.project)).sorted()}
     func isProjectHidden(_ entry:Entry)->Bool {entry.project.map(hidden.contains) ?? false}
+    mutating func markOpened(_ id:String, turn:String) {
+        if openedTurns == nil {openedTurns=[:]}
+        openedTurns?[id]=turn
+    }
     mutating func ingest(_ entry:Entry) {
         var e=entry
         // A history refresh may predate a live submission, or lack a timestamp.
@@ -32,7 +36,6 @@ struct TaskBlock:Identifiable {
     var id:String {(archived ? "aged-":"")+(group?.id ?? items[0].id)}
 }
 let home=FileManager.default.homeDirectoryForCurrentUser
-let support=home.appendingPathComponent("Library/Application Support/Agent Desk")
 final class Desk:ObservableObject {
     private let requests=DispatchQueue(label:"local.agentdesk.reads",qos:.utility)
     @Published var usage=[UsageWindow]()
@@ -63,9 +66,12 @@ final class Desk:ObservableObject {
     @Published var selected="all"
     @Published var selection=Set<String>()
     @Published var query=""
+    @Published private var currentChat:(id:String, since:Double)?
+    func isCurrent(_ entry:Entry)->Bool {currentChat?.id == entry.id}
     var settingsChanged:(()->Void)?
     var openWindow:(()->Void)?
-    let file=support.appendingPathComponent("tasks.json")
+    let file:URL
+    private let eventDirectory:URL
     var feed=Feed(),busy=false,limit=30
     var timer:Timer?,pulse:Timer?
     var watcher:DispatchSourceFileSystemObject?
@@ -90,9 +96,8 @@ final class Desk:ObservableObject {
         }
     }
     func watch(){
-        let dir=support.appendingPathComponent("Events")
-        try? FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-        let fd=Darwin.open(dir.path,O_EVTONLY | O_CLOEXEC)
+        try? FileManager.default.createDirectory(at:eventDirectory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let fd=Darwin.open(eventDirectory.path,O_EVTONLY | O_CLOEXEC)
         guard fd>=0 else{return}
         let source=DispatchSource.makeFileSystemObjectSource(fileDescriptor:fd,eventMask:[.write,.rename,.delete],queue:.main)
         source.setCancelHandler{Darwin.close(fd)}
@@ -144,8 +149,9 @@ final class Desk:ObservableObject {
             guard let request=entry.activity, let ready=request.approvalAt,
                   previous < ready, ready <= now else {continue}
             // The hook file can change just before the watcher processes it.
-            applyEvent(&entry)
-            if entry.activity != request {data.ingest(entry);continue}
+            if let event=readEvent(entry.id) {entry.accept(event)}
+            if entry != data.tasks[entry.id] {ingest([entry])}
+            if entry.activity != request {continue}
             guard data.notify, now-ready < 5, !data.isProjectHidden(entry),
                   data.done[entry.id]==nil, phase(entry) == .attention else {continue}
             let content=UNMutableNotificationContent()
@@ -165,7 +171,9 @@ final class Desk:ObservableObject {
     var marks=[String:Double]()
     var valid=true
     var pendingImport=false
-    init(){
+    init(support:URL=home.appendingPathComponent("Library/Application Support/Agent Desk")){
+        file=support.appendingPathComponent("tasks.json")
+        eventDirectory=support.appendingPathComponent("Events")
         try? FileManager.default.createDirectory(at:support,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         if FileManager.default.fileExists(atPath:file.path) {
             do { data=try JSONDecoder().decode(StateFile.self,from:Data(contentsOf:file)) }
@@ -220,6 +228,37 @@ final class Desk:ObservableObject {
         }
         discover(delay)
     }
+    // Hook files and history rows can arrive in any order. Compare send and
+    // completion times across the whole batch before marking a reply opened.
+    @discardableResult
+    func ingest(_ entries:[Entry], promptTimes:[String:Double]=[:])->Int {
+        var next=data
+        var leftAt:Double?
+        func noteSend(_ id:String,_ time:Double?) {
+            guard let chat=currentChat, id != chat.id, let time, time > chat.since else {return}
+            leftAt=min(leftAt ?? time,time)
+        }
+        for (id,time) in promptTimes {
+            noteSend(id,time)
+            next.tasks[id]?.notePrompt(time)
+        }
+        var changes=0
+        for entry in entries {
+            noteSend(entry.id,entry.lastPromptAt)
+            next.ingest(entry)
+            if data.tasks[entry.id] != next.tasks[entry.id] {changes+=1}
+        }
+        if let chat=currentChat {
+            if let entry=next.tasks[chat.id], next.done[chat.id]==nil,
+               let reply=entry.activity, entry.status(true,now) == .finished,
+               reply.time < (leftAt ?? .infinity) {
+                next.markOpened(chat.id,turn:reply.turn)
+            }
+            if leftAt != nil {currentChat=nil}
+        }
+        if next != data {data=next}
+        return changes
+    }
     func refresh(_ force:Bool=false,ids:[String]=[]){
         guard !busy else{if force {pendingImport=true};return};busy=true
         let size=limit,reader=feed
@@ -233,17 +272,15 @@ final class Desk:ObservableObject {
                 guard let (list,count)=snapshot else {self.online=false;reader.close();self.feed=Feed();self.completeLookup(ids,[]);self.pendingImport=false;if self.checking {self.finish("Refresh failed")};return}
                 self.trusted=count; self.online=true;if ids.isEmpty {self.last=Date()}
                 self.completeLookup(ids,found)
-                var next=self.data
-                for (id,time) in backfill {next.tasks[id]?.notePrompt(time)}
-                for var entry in list {
-                    if entry.activity == nil,let old=next.tasks[entry.id]?.activity, old.time >= entry.updated,["PreModelRequest","UserPromptSubmit","PermissionRequest","Stop","Interrupt"].contains(old.event){entry.activity=old}
-                    if let old=next.tasks[entry.id]?.activity,let fresh=entry.activity,
+                let updates=list.map{ row in
+                    var entry=row
+                    if entry.activity == nil,let old=self.data.tasks[entry.id]?.activity, old.time >= entry.updated,["PreModelRequest","UserPromptSubmit","PermissionRequest","Stop","Interrupt"].contains(old.event){entry.activity=old}
+                    if let old=self.data.tasks[entry.id]?.activity,let fresh=entry.activity,
                         old.turn != fresh.turn,old.time > fresh.time,old.time > entry.updated+1 {entry.activity=old}
-                    self.applyEvent(&entry)
-                    next.ingest(entry)
+                    if let event=self.readEvent(entry.id) {entry.accept(event)}
+                    return entry
                 }
-                let changes=list.filter{self.data.tasks[$0.id] != next.tasks[$0.id]}.count
-                if self.data != next {self.data=next}
+                let changes=self.ingest(updates,promptTimes:backfill)
                 if force && self.checking {self.finish(changes==0 ? "Up to date · \(list.count) checked":"Updated \(changes) of \(list.count) chats")}
                 self.events()
                 self.tick()
@@ -252,29 +289,32 @@ final class Desk:ObservableObject {
             }
         }
     }
-    func applyEvent(_ e:inout Entry){
-        let url=support.appendingPathComponent("Events/"+e.id+".json")
-        guard let d=try? Data(contentsOf:url),let event=try? JSONDecoder().decode(Activity.self,from:d) else {return}
-        e.accept(event)
+    private func readEvent(_ id:String)->Activity? {
+        let url=eventDirectory.appendingPathComponent(id+".json")
+        guard let d=try? Data(contentsOf:url) else {return nil}
+        return try? JSONDecoder().decode(Activity.self,from:d)
     }
     func events(){
         let time=Date().timeIntervalSince1970
-        var changed=false
-        defer {if changed {tick()}}
-        let dir=support.appendingPathComponent("Events")
-        guard let files=try? FileManager.default.contentsOfDirectory(at:dir,includingPropertiesForKeys:[.contentModificationDateKey]) else{return}
+        var updates=[Entry](), prompts=[String:Double]()
+        guard let files=try? FileManager.default.contentsOfDirectory(at:eventDirectory,includingPropertiesForKeys:[.contentModificationDateKey]) else{return}
         for url in files where url.pathExtension=="json" {
             let id=url.deletingPathExtension().lastPathComponent
             guard UUID(uuidString:id) != nil,let stamp=try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970,marks[id] != stamp else {continue}
             marks[id]=stamp
             if time-stamp < 180 {planSync(stamp)}
             guard var e=data.tasks[id] else {
+                // A new chat can receive a message before it appears in history.
+                if let chat=currentChat,stamp>=chat.since {prompts[id]=readEvent(id)?.submittedAt}
                 if time-stamp<180 && pending[id]==nil {pending[id]=0;discover()}
                 continue
             }
-            applyEvent(&e)
-            if e != data.tasks[id] {data.ingest(e);changed=true}
+            if let event=readEvent(id) {e.accept(event)}
+            if e != data.tasks[id] {updates.append(e)}
             if ["Stop","Interrupt"].contains(e.activity?.event ?? "") && time-stamp<10 {afterEvent()}
+        }
+        if !updates.isEmpty || !prompts.isEmpty {
+            if ingest(updates,promptTimes:prompts)>0 {tick()}
         }
     }
     func phase(_ e:Entry)->Phase {
@@ -353,13 +393,12 @@ final class Desk:ObservableObject {
         for id in ids where next.tasks[id] != nil {next.membership[id]=group}
         data=next
     }
-    func open(_ e:Entry, using launch:(URL)->Bool = NSWorkspace.shared.open){
+    func open(_ e:Entry, at time:Double=Date().timeIntervalSince1970, using launch:(URL)->Bool = NSWorkspace.shared.open){
         guard launch(e.url) else {error="Unable to open Codex.";openWindow?();return}
+        currentChat=(e.id,time)
         guard checkmark(e) == .unopened, let turn=e.activity?.turn,
               data.tasks[e.id]?.activity?.turn==turn else {return}
-        var opened=data.openedTurns ?? [:]
-        opened[e.id]=turn
-        data.openedTurns=opened
+        data.markOpened(e.id,turn:turn)
     }
     func copy(_ e:Entry){NSPasteboard.general.clearContents();NSPasteboard.general.setString(e.url.absoluteString,forType:.string)}
     func edit(_ caption:String,_ value:String,allowEmpty:Bool=false)->String?{
