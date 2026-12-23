@@ -145,7 +145,8 @@ struct Compact:View {
                                             Spacer(minLength:4);Badge(phase:d.phase(e),check:d.checkmark(e))
                                         }.padding(.leading,b.group == nil ? 10:26).padding(.trailing,7).frame(height:26)
                                         .background(hover==e.id ? Color.accentColor.opacity(0.14):.clear,in:RoundedRectangle(cornerRadius:6)).contentShape(Rectangle())
-                                    }.buttonStyle(.plain).onHover{hover=$0 ? e.id:nil}.help(d.title(e)+" · "+d.project(e))
+                                    }.buttonStyle(.plain).onHover{hover=$0 ? e.id:nil}
+                                        .help([d.title(e),d.project(e)].compactMap{$0}.joined(separator:" · "))
                                         .contextMenu{Actions(d:d,e:e,compact:true)}
                                 }
                             }
@@ -199,7 +200,7 @@ struct SettingsPane:View {
                         Text("Display name").frame(width:190,alignment:.leading)
                     }.font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 }
-                ForEach(Set(d.data.tasks.values.map(\.project)).sorted(),id:\.self){p in
+                ForEach(d.data.projectNames,id:\.self){p in
                     let layout=narrow ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)):AnyLayout(HStackLayout(spacing:12))
                     layout{
                         Toggle(isOn:Binding(get:{!d.data.hidden.contains(p)},set:{if $0 {d.data.hidden.remove(p)}else{d.data.hidden.insert(p)}})){
@@ -330,7 +331,9 @@ struct MainView:View {
                 HStack(spacing:small ? 7:11){
                     VStack(alignment:.leading,spacing:2){
                         Text(d.title(e)).font(.body.weight(.medium)).lineLimit(1).truncationMode(.tail)
-                        Text(d.project(e)).font(small ? .caption:.callout).foregroundStyle(.secondary).lineLimit(1)
+                        if let project=d.project(e) {
+                            Text(project).font(small ? .caption:.callout).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                     Spacer(minLength:2)
                     if !small {Text(phase.label).foregroundStyle(.secondary).font(.callout).lineLimit(1).fixedSize()}

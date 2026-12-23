@@ -9,6 +9,8 @@ struct StateFile:Codable,Equatable {
     var openedTurns:[String:String]?
     var tasks=[String:Entry](),groups=[Folder](),membership=[String:String](),aliases=[String:String](),projects=[String:String](),hidden=Set<String>(),done=[String:String]()
     var expand=true,menu=true,dock=false,resurface=true,notify=false
+    var projectNames:[String] {Set(tasks.values.compactMap(\.project)).sorted()}
+    func isProjectHidden(_ entry:Entry)->Bool {entry.project.map(hidden.contains) ?? false}
     mutating func ingest(_ entry:Entry) {
         var e=entry
         // A history refresh may predate a live submission, or lack a timestamp.
@@ -137,7 +139,7 @@ final class Desk:ObservableObject {
             // The hook file can change just before the watcher processes it.
             applyEvent(&entry)
             if entry.activity != request {data.ingest(entry);continue}
-            guard data.notify, now-ready < 5, !data.hidden.contains(entry.project),
+            guard data.notify, now-ready < 5, !data.isProjectHidden(entry),
                   data.done[entry.id]==nil, phase(entry) == .attention else {continue}
             let content=UNMutableNotificationContent()
             content.title="Review request in Codex"
@@ -274,7 +276,7 @@ final class Desk:ObservableObject {
         return p
     }
     func title(_ e:Entry)->String {data.aliases[e.id] ?? e.title}
-    func project(_ e:Entry)->String {data.projects[e.project] ?? e.project}
+    func project(_ e:Entry)->String? {e.project.map{data.projects[$0] ?? $0}}
     func ageStamp(_ e:Entry)->Double {max(e.activity?.time ?? e.updated,data.restoredAt?[e.id] ?? 0)}
     func restore(_ e:Entry){
         var next=data
@@ -309,10 +311,10 @@ final class Desk:ObservableObject {
         let q=menu ? "":query.trimmingCharacters(in:.whitespacesAndNewlines)
         let rows=data.tasks.values.filter{e in
             let g=data.membership[e.id]
-            guard !data.hidden.contains(e.project),(data.done[e.id] != nil)==(key=="done"),
+            guard !data.isProjectHidden(e),(data.done[e.id] != nil)==(key=="done"),
                   key=="all" || key=="done" || key==g || (key=="loose" && g==nil) else{return false}
             let group=data.groups.first{$0.id==g}?.name ?? ""
-            return q.isEmpty || [title(e),e.title,project(e),group,e.path].contains{$0.localizedCaseInsensitiveContains(q)}
+            return q.isEmpty || [title(e),e.title,project(e) ?? "",group,e.path].contains{$0.localizedCaseInsensitiveContains(q)}
         }
         func before(_ a:Entry,_ b:Entry)->Bool {
             let x=a.lastPromptAt ?? 0, y=b.lastPromptAt ?? 0

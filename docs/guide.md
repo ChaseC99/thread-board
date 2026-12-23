@@ -32,6 +32,8 @@ Thread Board reads local thread metadata through the installed Codex app server.
 
 Thread titles, project paths, groups, settings, event records, and the last finished turn opened from Thread Board stay in `~/Library/Application Support/Agent Desk`. Opening a chat directly in Codex does not change the checkmark. Switching accounts or archiving a thread in Codex does not clear saved rows. Project filters and display names apply to every checkout with the same folder name.
 
+Thread Board treats chats whose working directory matches `~/Documents/Codex/YYYY-MM-DD/<folder>` as chats without a project. They appear without a subtitle, and their folders stay out of project settings.
+
 ## Update or remove
 
 Quit Thread Board before repeating the install steps. Keep the install path and data folder to preserve hooks and settings.

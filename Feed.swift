@@ -22,7 +22,15 @@ struct Entry:Identifiable,Codable,Equatable {
         guard let a=activity, status(true,now) == .finished else{return false}
         return now >= a.time && now-a.time < 3600
     }
-    var project:String { URL(fileURLWithPath:path).lastPathComponent }
+    private static let codexRoot = URL.documentsDirectory.appending(path:"Codex",directoryHint:.isDirectory).path + "/"
+    var project:String? {
+        // Codex gives chats outside projects a dated working directory.
+        if path.hasPrefix(Self.codexRoot),
+           path.dropFirst(Self.codexRoot.count).wholeMatch(of: #/[0-9]{4}-[0-9]{2}-[0-9]{2}/[^/]+/?/#) != nil {
+            return nil
+        }
+        return URL(filePath:path,directoryHint:.isDirectory).lastPathComponent
+    }
     var url:URL { URL(string:"codex://threads/"+id)! }
     func status(_ online:Bool, _ now:Double)->Phase {
         guard online, let a=activity else {return .unknown}

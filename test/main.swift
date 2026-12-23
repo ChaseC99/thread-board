@@ -42,7 +42,28 @@ let json=try JSONEncoder().encode(db)
 let restored=try JSONDecoder().decode(StateFile.self,from:json)
 check(restored == db,"persistence")
 check(a.url.absoluteString=="codex://threads/"+a.id,"link")
-let d=Desk();d.valid=false;d.data=db;d.online=true;d.now=100
+let d=Desk();d.valid=false;d.online=true;d.now=100
+do {
+    let root=home.appendingPathComponent("Documents/Codex").path
+    func chat(_ path:String)->Entry {
+        Entry(id:UUID().uuidString,title:"Example",path:path,updated:1)
+    }
+    let loose=chat(root+"/2026-12-23/are")
+    let project=chat("/work/2026-12-23/are")
+    check(loose.project == nil && chat(root+"/2026-12-22/peo/").project == nil,"dated Codex chat folders")
+    check(chat(root+"/2026-12-22/longer-name").project == nil,"chat folder length is irrelevant")
+    check(chat(root+"/work/peo").project == "peo","ordinary folder inside Codex")
+    check(chat(loose.path+"/repo").project == "repo","nested project inside a chat folder")
+    d.data=StateFile()
+    d.data.ingest(loose)
+    check(d.data.projectNames.isEmpty,"no generated folders in project settings")
+    d.data.ingest(project)
+    d.data.projects["are"]="Real project"
+    check(d.project(loose) == nil && d.project(project) == "Real project","aliases only apply to projects")
+    d.data.hidden=["are"]
+    check(d.blocks().map(\.id)==[loose.id],"a hidden project cannot hide a chat with the same folder name")
+}
+d.data=db
 d.move([a.id,other.id],db.groups[0].id)
 check(d.blocks(menu:true).first?.group == nil,"single")
 d.data.done=[:]
