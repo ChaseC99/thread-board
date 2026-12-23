@@ -2,6 +2,10 @@
 
 Track local Codex threads from the macOS menu bar. See what's running, what finished, and where an approval might be waiting. Click a thread to open it in Codex, or open the full board to search and group threads across projects.
 
+<p align="center">
+  <img src="docs/screenshots/menu-bar.png" width="328" alt="Thread Board menu showing sample threads grouped under Offline maps and Trip sharing, with status icons and an Open Thread Board button">
+</p>
+
 ## Install from source
 
 You'll need macOS 14 or later, Xcode or its Command Line Tools, and a signed-in Codex desktop app with local thread history. If you need the build tools, run `xcode-select --install` first.
@@ -20,6 +24,12 @@ The board opens on first launch. To reopen it, click the Thread Board icon (a ch
 ## Using the board
 
 Threads follow the last message you sent. The narrow board puts the newest thread at the bottom, just above the usage ring and **New Group**. Expand **Older** to see history above the recent threads. The wide board and menu bar show the newest thread first. A group takes the position of its most recently messaged thread. Replies and approval requests update the badges without changing the order.
+
+<p align="center">
+  <img src="docs/screenshots/wide-board.png" width="592" alt="Wide board with expanded groups and sample threads marked Running, Review request, Finished, and Needs input">
+  &nbsp;
+  <img src="docs/screenshots/narrow-board.png" width="264" alt="Narrow board showing sample message counts by project, app shortcuts, and recent threads with collapsed groups">
+</p>
 
 With **Older** collapsed, spare space on the narrow board shows [activity cards](docs/guide.md#activity-cards) and global shortcuts. The cards rotate hourly. Hover over a card to pause rotation and reveal the arrows and dots for switching cards. Shortcuts open VS Code, Chrome, Device Hub, Xcode, the [GitHub PR inbox](https://github.com/pulls/inbox), and Claude. They shrink to an icon row as space runs out. Recent threads always take priority.
 
