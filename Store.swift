@@ -143,7 +143,7 @@ final class Desk:ObservableObject {
             }
             return max(0.1,a.time+seconds-time)
         }.min() ?? 150
-        let ageDelay=data.tasks.values.map{ageStamp($0)+3600-time}.filter{$0>0}.min() ?? 150
+        let ageDelay=data.tasks.values.map{ageStamp($0)+Self.archiveInterval-time}.filter{$0>0}.min() ?? 150
         let delay=min(ageDelay,phaseDelay)
         pulse=Timer.scheduledTimer(withTimeInterval:min(150,delay+0.05),repeats:false){[weak self] _ in self?.tick()}
         checkQuestions()
@@ -358,8 +358,13 @@ final class Desk:ObservableObject {
     }
     func title(_ e:Entry)->String {data.aliases[e.id] ?? e.title}
     func project(_ e:Entry)->String? {e.project.map{data.projects[$0] ?? $0}}
+    private static let archiveInterval:TimeInterval=3600
     func ageStamp(_ e:Entry)->Double {
         max(e.lastPromptAt ?? 0,e.activity?.time ?? e.updated,data.restoredAt?[e.id] ?? 0)
+    }
+    var archivableSelection:Set<String> {
+        guard !selection.isEmpty,selected != "done",selected != "settings" else {return []}
+        return selection.intersection(blocks().filter{!$0.archived}.flatMap{$0.items.map(\.id)})
     }
     func archive(_ ids:Set<String>){
         var next=data
@@ -383,8 +388,21 @@ final class Desk:ObservableObject {
         data=next
         selection.subtract(ids)
     }
+    func canDragBack(_ id:String,at time:Double)->Bool {
+        guard data.done[id] != nil,let entry=data.tasks[id] else {return false}
+        return time-ageStamp(entry)<Self.archiveInterval
+    }
+    func dragBack(_ ids:Set<String>,at time:Double=Date().timeIntervalSince1970){
+        // Undo only the manual archive. Explicit Restore grants a fresh hour.
+        let eligible=ids.filter{canDragBack($0,at:time)}
+        guard !eligible.isEmpty else {return}
+        var next=data
+        for id in eligible {next.done[id]=nil}
+        data=next
+        selection.subtract(eligible)
+    }
     func inactive(_ e:Entry)->Bool {
-        guard now-ageStamp(e)>=3600 else {return false}
+        guard now-ageStamp(e)>=Self.archiveInterval else {return false}
         return !phase(e).isActive
     }
     func summary(_ b:TaskBlock)->Phase {

@@ -356,6 +356,43 @@ do {
     d.restore([active.id,other.id])
     check(d.data.done.isEmpty && d.blocks().allSatisfy{!$0.archived},"restore a selection")
 }
+do {
+    d.data=StateFile()
+    d.selected="all"
+    d.now=5000
+    let recent=Entry(id:UUID().uuidString,title:"Recent",path:"/a",updated:1401,lastPromptAt:1401)
+    let expired=Entry(id:UUID().uuidString,title:"Expired",path:"/b",updated:1400,lastPromptAt:1400)
+    let newer=Entry(id:UUID().uuidString,title:"Newer",path:"/c",updated:4700,lastPromptAt:4700)
+    for item in [recent,expired,newer] {d.data.ingest(item)}
+    let group=Folder(name:"Test")
+    d.data.groups=[group]
+    d.move([recent.id],group.id)
+    d.selection=[recent.id,expired.id,newer.id]
+    check(d.archivableSelection==[recent.id,newer.id],"archive shortcut skips automatically aged rows")
+    d.archive(d.archivableSelection)
+    check(d.archivableSelection.isEmpty && d.data.done.count==2,"archive shortcut only applies once")
+    check(d.blocks().allSatisfy(\.archived),"last recent thread can be archived")
+    check(d.canDragBack(recent.id,at:5000),"eligible just before timeout")
+    check(!d.canDragBack(recent.id,at:5001),"ineligible at timeout")
+    check(!d.canDragBack(expired.id,at:5000),"automatic archive cannot be dragged back")
+    d.selection=[recent.id,newer.id,expired.id]
+    d.dragBack(d.selection,at:5000)
+    check(d.data.done.isEmpty && d.selection==[expired.id],"multi-drag restores only eligible threads")
+    check(d.data.membership[recent.id]==group.id && d.data.restoredAt==nil,"drag preserves group and original timer")
+    check(d.blocks().map{$0.items[0].id}==[newer.id,recent.id,expired.id],"drag preserves send order")
+    d.now=5001
+    check(d.blocks().filter(\.archived).count==2,"restored thread ages out on its original deadline")
+    d.archive([recent.id])
+    d.dragBack([recent.id,"missing",newer.id],at:5001)
+    check(d.data.done[recent.id] != nil && d.data.restoredAt==nil,"expired, unknown and already active rows are untouched")
+    d.selection=[newer.id]
+    d.selected="done"
+    check(d.archivableSelection.isEmpty,"no archive shortcut in Archive")
+    d.selected="settings"
+    check(d.archivableSelection.isEmpty,"no archive shortcut in Settings")
+    d.selected="all"
+    check(d.archivableSelection==[newer.id],"single-selection archive shortcut")
+}
 let meter=Feed()
 let snapshot=try meter.readUsage()
 print("Usage",snapshot.0.map{($0.id,$0.remaining)},"Total checks",checks)

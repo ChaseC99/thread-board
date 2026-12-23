@@ -52,7 +52,7 @@ final class TaskPanel:NSPanel {
     }
 }
 
-final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDelegate {
+final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDelegate,NSMenuItemValidation {
     let d=Desk()
     var window:NSWindow!
     var item:NSStatusItem?
@@ -71,6 +71,7 @@ final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDele
         }
         let task=NSMenuItem();menu.addItem(task);let tm=NSMenu(title:"Tasks");task.submenu=tm
         tm.addItem(withTitle:"Group Selection…",action:#selector(group),keyEquivalent:"g").target=self
+        tm.addItem(withTitle:"Archive Selected",action:#selector(archiveSelected),keyEquivalent:"\u{7f}").target=self
         tm.addItem(withTitle:"Show Task Menu",action:#selector(toggle),keyEquivalent:"m").target=self
         tm.items.last?.keyEquivalentModifierMask=[.command,.shift]
         tm.addItem(withTitle:"Close",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
@@ -89,6 +90,17 @@ final class Delegate:NSObject,NSApplicationDelegate,UNUserNotificationCenterDele
         }
     }
     @objc func group(){d.group(d.selection)}
+    private var archiveSelection:Set<String> {
+        guard window?.isKeyWindow==true, !(window.firstResponder is NSTextView) else {return []}
+        return d.archivableSelection
+    }
+    func validateMenuItem(_ menuItem:NSMenuItem)->Bool {
+        menuItem.action != #selector(archiveSelected) || !archiveSelection.isEmpty
+    }
+    @objc func archiveSelected(){
+        let ids=archiveSelection
+        if !ids.isEmpty {d.archive(ids)}
+    }
     @objc func settings(){d.selected="settings";show()}
     func configure(){
         NSApp.setActivationPolicy(d.data.dock || !d.data.menu ? .regular:.accessory)

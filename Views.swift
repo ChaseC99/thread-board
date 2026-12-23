@@ -2,13 +2,29 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ServiceManagement
 struct TaskDrop:DropDelegate {
+    // Only the matching section should highlight. Keep plain text for sidebar moves.
+    static let current=UTType(exportedAs:"local.agentdesk.mac.current-threads")
+    static let restorable=UTType(exportedAs:"local.agentdesk.mac.restorable-threads")
+    static func provider(_ ids:Set<String>,archived:Bool,desk:Desk)->NSItemProvider {
+        let text=ids.joined(separator:",")
+        let provider=NSItemProvider(object:text as NSString)
+        let time=Date().timeIntervalSince1970
+        if !archived || ids.contains(where:{desk.canDragBack($0,at:time)}) {
+            let type=archived ? restorable:current
+            provider.registerDataRepresentation(forTypeIdentifier:type.identifier,visibility:.ownProcess){complete in
+                complete(Data(text.utf8),nil)
+                return nil
+            }
+        }
+        return provider
+    }
     var targeted:Binding<Bool>?
     let perform:(Set<String>)->Void
     func dropEntered(info:DropInfo){targeted?.wrappedValue=true}
     func dropExited(info:DropInfo){targeted?.wrappedValue=false}
     func performDrop(info:DropInfo)->Bool {
         targeted?.wrappedValue=false
-        return load(info.itemProviders(for:[UTType.plainText]))
+        return load(info.itemProviders(for:[.plainText,Self.current,Self.restorable]))
     }
     func load(_ providers:[NSItemProvider])->Bool {
         for provider in providers {
@@ -104,6 +120,42 @@ private struct TaskScrollView<Content:View>:View {
         }
     }
 }
+private struct DropOutline:View {
+    let targeted:Bool
+    let compact:Bool
+    let inset:CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body:some View {
+        RoundedRectangle(cornerRadius:compact ? 7:10,style:.continuous)
+            .strokeBorder(Color.primary.opacity(0.38),lineWidth:1.5)
+            .padding(.horizontal,inset/2).padding(.vertical,1)
+            .opacity(targeted ? 1:0)
+            .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:targeted)
+            .allowsHitTesting(false)
+    }
+}
+private struct RecentSection<Content:View>:View {
+    let enabled:Bool
+    let empty:Bool
+    let compact:Bool
+    var inset:CGFloat=0
+    let restore:(Set<String>)->Void
+    @ViewBuilder let content:()->Content
+    @State private var targeted=false
+    var body:some View {
+        VStack(spacing:0){
+            if empty && enabled {
+                Label("Drop here to restore",systemImage:"arrow.uturn.backward")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(height:compact ? 28:40)
+            } else {content()}
+        }
+        .frame(maxWidth:.infinity)
+        .contentShape(Rectangle())
+        .overlay{DropOutline(targeted:targeted,compact:compact,inset:inset)}
+        .onDrop(of:enabled ? [TaskDrop.restorable]:[],delegate:TaskDrop(targeted:$targeted,perform:restore))
+    }
+}
 private struct OlderSection<Content:View>:View {
     let count:Int
     @Binding var expanded:Bool
@@ -132,15 +184,8 @@ private struct OlderSection<Content:View>:View {
         .padding(.horizontal,inset).padding(.bottom,compact ? 0:6)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
         .contentShape(Rectangle())
-        .overlay {
-            RoundedRectangle(cornerRadius:compact ? 7:10,style:.continuous)
-                .strokeBorder(Color.primary.opacity(0.38),lineWidth:1.5)
-                .padding(.horizontal,inset/2).padding(.vertical,1)
-                .opacity(targeted ? 1:0)
-                .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:targeted)
-                .allowsHitTesting(false)
-        }
-        .onDrop(of:[UTType.plainText],delegate:TaskDrop(targeted:$targeted,perform:archive))
+        .overlay{DropOutline(targeted:targeted,compact:compact,inset:inset)}
+        .onDrop(of:[TaskDrop.current],delegate:TaskDrop(targeted:$targeted,perform:archive))
     }
 }
 private struct ChatRowHighlight: ViewModifier {
@@ -197,7 +242,7 @@ private struct MenuBlocks:View {
                             .modifier(ChatRowHighlight(current:d.isCurrent(e),hovered:hover==e.id,compact:true))
                             .onHover{hover=$0 ? e.id:nil}
                             .help([d.title(e),d.project(e)].compactMap{$0}.joined(separator:" · "))
-                            .onDrag{NSItemProvider(object:e.id as NSString)}
+                            .onDrag{TaskDrop.provider([e.id],archived:b.archived,desk:d)}
                             .contextMenu{Actions(d:d,e:e,archived:b.archived,compact:true)}
                     }
                 }
@@ -218,16 +263,19 @@ struct Compact:View {
         let current=blocks.filter{!$0.archived}
         let older=blocks.filter(\.archived)
         let olderCount=older.reduce(0){$0+$1.items.count}
+        let canRestore=showOlder && older.contains{block in block.items.contains{d.canDragBack($0.id,at:d.now)}}
         let visible=showOlder ? blocks:current
         let count=visible.reduce(0){$0+($1.group == nil ? 1:1+(expanded($1.id) ? $1.items.count:0))}
         let dividers=max(0,current.count-1)+(showOlder ? max(0,older.count-1):0)
-        let ideal=CGFloat(blocks.isEmpty ? 26:count*26+dividers*7+28)+(d.online ? 50:73)
+        let ideal=CGFloat(blocks.isEmpty ? 26:count*26+dividers*7+28)+(d.online ? 50:73)+(current.isEmpty && canRestore ? 28:0)
         VStack(spacing:4){
             if !d.online {Text("History unavailable · showing saved tasks").font(.caption).foregroundStyle(.secondary)}
             if blocks.isEmpty {Text("No open tasks").foregroundStyle(.secondary).frame(maxHeight:.infinity)}
             else {
                 TaskScrollView {
-                    MenuBlocks(d:d,blocks:current,flipped:$flipped,close:close)
+                    RecentSection(enabled:canRestore,empty:current.isEmpty,compact:true,restore:{d.dragBack($0)}){
+                        MenuBlocks(d:d,blocks:current,flipped:$flipped,close:close)
+                    }
                     OlderSection(count:olderCount,expanded:$showOlder,compact:true,archive:d.archive){
                         MenuBlocks(d:d,blocks:older,flipped:$flipped,close:close)
                     }
@@ -398,7 +446,7 @@ struct MainView:View {
                 ForEach(d.data.groups){g in Button(g.name){d.move(d.selection,g.id)}}
             }
             if archived {Button("Restore Selected"){d.restore(d.selection)}}
-            else {Button("Archive Selected"){d.archive(d.selection)}}
+            else {Button("Archive Selected"){d.archive(d.archivableSelection)}}
         }else{Actions(d:d,e:e,archived:archived)}
     }
     func row(_ e:Entry,_ small:Bool,_ b:TaskBlock)->some View {
@@ -423,7 +471,7 @@ struct MainView:View {
         }
         .onHover{if $0{hover=e.id}else if hover==e.id{hover=nil}}
         .contentShape(Rectangle()).contextMenu{actions(e,archived:b.archived)}
-        .onDrag { NSItemProvider(object:(d.selection.contains(e.id) ? d.selection.joined(separator:","):e.id) as NSString) }
+        .onDrag {TaskDrop.provider(d.selection.contains(e.id) ? d.selection:[e.id],archived:b.archived,desk:d)}
     }
     func groupCard(_ b:TaskBlock,_ g:Folder,_ small:Bool)->some View {
         VStack(spacing:0){
@@ -445,7 +493,7 @@ struct MainView:View {
             }
         }.background(Color.primary.opacity(0.018)).clipShape(RoundedRectangle(cornerRadius:11))
         .overlay(RoundedRectangle(cornerRadius:11).strokeBorder(Color.primary.opacity(0.10)))
-        .padding(.vertical,5).onDrop(of:b.archived ? []:[UTType.plainText],delegate:TaskDrop{d.move($0,g.id)})
+        .padding(.vertical,5).onDrop(of:b.archived ? []:[TaskDrop.current],delegate:TaskDrop{d.move($0,g.id)})
     }
     @ViewBuilder func taskBlock(_ b:TaskBlock,_ small:Bool)->some View {
         if let g=b.group {groupCard(b,g,small)}
@@ -456,12 +504,15 @@ struct MainView:View {
         let current=d.selected=="done" ? blocks:blocks.filter{!$0.archived}
         let aged=blocks.filter(\.archived)
         let olderCount=aged.reduce(0){$0+$1.items.count}
+        let canRestore=d.selected != "done" && showOlder && aged.contains{block in block.items.contains{d.canDragBack($0.id,at:d.now)}}
         let inset:CGFloat=small ? 6:12
         return VStack(spacing:0){
             TaskScrollView {
-                LazyVStack(spacing:1){
-                    ForEach(current){b in taskBlock(b,small)}
-                }.padding(.horizontal,inset).padding(.top,6).padding(.bottom,d.selected=="done" ? 6:0)
+                RecentSection(enabled:canRestore,empty:current.isEmpty,compact:false,inset:inset,restore:{d.dragBack($0)}){
+                    LazyVStack(spacing:1){
+                        ForEach(current){b in taskBlock(b,small)}
+                    }.padding(.horizontal,inset).padding(.top,6).padding(.bottom,d.selected=="done" ? 6:0)
+                }
                 if d.selected != "done" && !blocks.isEmpty {
                     OlderSection(count:olderCount,expanded:$showOlder,compact:false,inset:inset,archive:d.archive){
                         ForEach(aged){b in taskBlock(b,small)}
