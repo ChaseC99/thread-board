@@ -1,19 +1,19 @@
 import SwiftUI
 
 struct UsageButton: View {
-    @ObservedObject var d: Desk
+    let d: Desk
     var leading = false
     @State private var hover = false
     @State private var pinned = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var window: UsageWindow? { d.usage.first(where: { $0.minutes == 10080 }) ?? d.usage.first }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+        TimelineView(.everyMinute) { context in
             let date = context.date
+            let window = d.usage
             Button {
-                d.checkUsage()
                 pinned.toggle()
+                if pinned { d.checkUsage() }
             } label: {
                 ZStack {
                     Circle().stroke(Color.secondary.opacity(0.32), lineWidth: 2.2)
@@ -30,7 +30,7 @@ struct UsageButton: View {
                 }.frame(width: 20, height: 20).padding(5).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Codex Usage")
                 .accessibilityValue(window?.countdown(date) ?? "Unavailable")
-                .onAppear { d.checkUsage() }
+                .onChange(of: d.boardVisible && d.online, initial: true) { if d.boardVisible { d.checkUsage() } }
                 .onChange(of: date) { if let reset = window?.reset, reset <= date { d.checkUsage() } }
                 .onHover { over in
                     hover = over

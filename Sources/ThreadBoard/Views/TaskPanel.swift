@@ -1,6 +1,7 @@
 import SwiftUI
 
 final class TaskPanel: NSPanel {
+    let desk: Desk
     weak var anchor: NSStatusBarButton?
     var monitor: Any?
     var local: Any?
@@ -8,6 +9,7 @@ final class TaskPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     init(desk: Desk) {
+        self.desk = desk
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 304, height: 360), styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
@@ -50,6 +52,8 @@ final class TaskPanel: NSPanel {
     }
 
     func present(_ b: NSStatusBarButton) {
+        desk.menuVisible = true
+        desk.refreshIfNeeded()
         anchor = b
         position()
         makeKeyAndOrderFront(nil)
@@ -77,6 +81,7 @@ final class TaskPanel: NSPanel {
             NSEvent.removeMonitor(l)
             local = nil
         }
+        desk.menuVisible = false
         orderOut(nil)
     }
 }

@@ -83,25 +83,25 @@ struct ActivityTests {
     }
 
     @Test func usageLimits() throws {
-        #expect(
-            UsageWindow.parse(["rateLimits": ["primary": ["usedPercent": 21, "windowDurationMins": 10080]]]).first?
-                .remaining == 79, "usage")
         let epoch = Date(timeIntervalSince1970: 0)
-        let week = UsageWindow(id: "Weekly", remaining: 79, reset: epoch.addingTimeInterval(604800), minutes: 10080)
+        let week = try #require(UsageWindow.parse(["rateLimits": [
+            "primary": ["usedPercent": 50, "windowDurationMins": 300],
+            "secondary": ["usedPercent": 21, "windowDurationMins": 10080, "resetsAt": 604800.0] as Dict
+        ]]))
         let elapsed = try #require(week.elapsed(epoch.addingTimeInterval(86400)))
         #expect(abs(elapsed - 1.0 / 7.0) < 0.00001, "one day tick")
         #expect(week.countdown(epoch.addingTimeInterval(86400)) == "79% remaining, resets in 6d 0h", "countdown")
         #expect(
             week.limitLabel == "Weekly limit"
                 && week.timeUntilReset(at: epoch.addingTimeInterval(83 * 3600)) == "3d 13h", "weekly usage detail")
-        let shortLimit = UsageWindow(id: "5 hours", remaining: 100, reset: epoch.addingTimeInterval(3900), minutes: 300)
+        let shortLimit = UsageWindow(remaining: 100, reset: epoch.addingTimeInterval(3900), minutes: 300)
         #expect(
             shortLimit.limitLabel == "5-hour limit" && shortLimit.timeUntilReset(at: epoch) == "1h 5m",
             "short usage window")
         #expect(shortLimit.timeUntilReset(at: epoch.addingTimeInterval(3600)) == "5m", "reset within an hour")
         #expect(shortLimit.timeUntilReset(at: epoch.addingTimeInterval(3899)) == "<1m", "imminent reset")
         #expect(shortLimit.countdown(epoch.addingTimeInterval(3900)) == "Refreshing usage…", "expired usage window")
-        let noReset = UsageWindow(id: "Primary", remaining: 40, reset: nil, minutes: nil)
+        let noReset = UsageWindow(remaining: 40, reset: nil, minutes: nil)
         #expect(
             noReset.timeUntilReset(at: epoch) == nil && noReset.countdown(epoch) == "40% remaining", "no reset time")
     }

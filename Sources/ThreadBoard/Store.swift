@@ -1,6 +1,6 @@
 import SwiftUI
 import UserNotifications
-import ServiceManagement
+import Observation
 
 struct Folder:Codable,Identifiable,Hashable { var id=UUID().uuidString;var name:String }
 enum Checkmark: Int { case hidden, opened, unopened }
@@ -10,7 +10,14 @@ struct StateFile:Codable,Equatable {
     var tasks=[String:Entry](),groups=[Folder](),membership=[String:String](),aliases=[String:String](),projects=[String:String](),hidden=Set<String>(),done=[String:String]()
     var expand=true,menu=true,dock=false,resurface=true,notify=false
     var projectNames:[String] {Set(tasks.values.compactMap(\.project)).sorted()}
-    func isProjectHidden(_ entry:Entry)->Bool {entry.project.map(hidden.contains) ?? false}
+    func isProjectHidden(_ entry:Entry)->Bool {!hidden.isEmpty && entry.project.map(hidden.contains) == true}
+    mutating func move(_ ids: Set<String>, to group: String?) {
+        for id in ids where tasks[id] != nil { membership[id] = group }
+    }
+    mutating func removeGroup(_ id: String) {
+        membership = membership.filter { $0.value != id }
+        groups.removeAll { $0.id == id }
+    }
     mutating func markOpened(_ id:String, turn:String) {
         if openedTurns == nil {openedTurns=[:]}
         openedTurns?[id]=turn
@@ -36,81 +43,81 @@ struct TaskBlock:Identifiable {
     var id:String {(archived ? "aged-":"")+(group?.id ?? items[0].id)}
 }
 let home=FileManager.default.homeDirectoryForCurrentUser
-final class Desk:ObservableObject {
+@MainActor @Observable
+final class Desk {
     private let requests=DispatchQueue(label:"local.agentdesk.reads",qos:.utility)
-    @Published var boardVisible = false
+    var boardVisible = false
+    var menuVisible = false
+    var codexRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").isEmpty
     // Share the existing app-server connection. A refresh can replace it
     // while a card is waiting, so discard results from a retired feed.
-    @MainActor func readActivity<T>(_ read: @escaping (Feed) throws -> T) async -> T? {
+    func withFeed<T>(_ read: @escaping (Feed) throws -> T) async -> T? {
+        guard !Task.isCancelled else { return nil }
         let reader = feed
         let value: T? = await withCheckedContinuation { completion in
             requests.async(execute: DispatchWorkItem {
-                completion.resume(returning: reader.process.isRunning ? try? read(reader) : nil)
+                completion.resume(returning: try? read(reader))
             })
         }
         return reader === feed && !Task.isCancelled ? value : nil
     }
-    @Published var usage=[UsageWindow]()
-    @Published var usageBusy=false
-    @Published var usageAllowed:Bool?
-    var lastUsage:Date?
-    func checkUsage(_ force:Bool=false){
-        if !force,let lastUsage,Date().timeIntervalSince(lastUsage)<60 {return}
-        guard !usageBusy else{return}
-        usageBusy=true
-        let reader=feed
-        requests.async {
-            let result=try? reader.readUsage()
-            DispatchQueue.main.async {
-                self.lastUsage=Date()
-                self.usage=result?.0 ?? []
-                self.usageAllowed=result?.1
-                self.usageBusy=false
-            }
+    var usage: UsageWindow?
+    var usageBusy = false
+    var usageAllowed: Bool?
+    private var lastUsage = Date.distantPast
+    func checkUsage(_ force: Bool = false) {
+        guard online, boardVisible, !usageBusy, force || -lastUsage.timeIntervalSinceNow >= 60 else { return }
+        usageBusy = true
+        Task {
+            let result = await withFeed { try $0.readUsage() }
+            lastUsage = .now
+            usage = result?.0
+            usageAllowed = result?.1
+            usageBusy = false
         }
     }
-    @Published var data=StateFile() {didSet{if oldValue != data {save()}}}
-    @Published var now=Date().timeIntervalSince1970
-    @Published var last:Date?
-    @Published var trusted = -1
-    @Published var error=""
-    @Published var online=false
-    @Published var selected="all"
-    @Published var selection=Set<String>()
-    @Published var query=""
-    @Published private var currentChat:(id:String, since:Double)?
+    var data = StateFile() { didSet { if oldValue != data { save() } } }
+    var now=Date().timeIntervalSince1970
+    var last:Date?
+    var trusted = -1
+    var error=""
+    var online = false
+    var selected = "all"
+    var selection=Set<String>()
+    var query=""
+    private var currentChat:(id:String, since:Double)?
     func isCurrent(_ entry:Entry)->Bool {currentChat?.id == entry.id}
     var settingsChanged:(()->Void)?
     var openWindow:(()->Void)?
     let file:URL
     private let eventDirectory:URL
-    var feed=Feed(),busy=false,limit=30
-    var timer:Timer?,pulse:Timer?
-    private var questionTimer:Timer?
-    private var readingQuestions=false
-    @Published private(set) var pendingQuestions=[String:String]()
-    var watcher:DispatchSourceFileSystemObject?
-    var debounce:DispatchWorkItem?
-    var reconcile:DispatchWorkItem?
-    @Published var checking=false
-    @Published var result=""
-    var feedback=0
-    func manualRefresh(){
-        checkUsage(true)
-        feedback+=1;checking=true;result="Refreshing…"
+    var feed = Feed()
+    private var busy = false
+    private var queuedLimit: Int?
+    private(set) var pulse: Timer?
+    var sessionFiles = [String: URL]()
+    var pendingRequests = [String: PendingRequests]() {
+        didSet { if pendingRequests != oldValue { tick() } }
+    }
+    private var watcher:DispatchSourceFileSystemObject?
+    private var debounce:DispatchWorkItem?
+    var checking=false
+    var result=""
+    private(set) var manualRevision = 0
+    func manualRefresh() {
+        checking = true
+        result = "Refreshing…"
         refresh(true)
     }
-    func finish(_ message:String){
-        let token=feedback
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.45){
-            guard self.feedback==token else{return}
-            self.checking=false;self.result=message
-            DispatchQueue.main.asyncAfter(deadline:.now()+4){
-                if self.feedback==token {self.result=""}
-            }
+    private func finish(_ message: String) {
+        checking = false
+        result = message
+        manualRevision += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [manualRevision] in
+            if !self.checking && self.manualRevision == manualRevision { self.result = "" }
         }
     }
-    func watch(){
+    private func watch(){
         try? FileManager.default.createDirectory(at:eventDirectory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let fd=Darwin.open(eventDirectory.path,O_EVTONLY | O_CLOEXEC)
         guard fd>=0 else{return}
@@ -127,67 +134,61 @@ final class Desk:ObservableObject {
         }
         watcher=source;source.resume()
     }
-    func afterEvent(){
-        reconcile?.cancel()
-        let task=DispatchWorkItem{[weak self] in
-            guard let self else{return}
-            if self.busy {self.afterEvent()} else {self.refresh()}
-        }
-        reconcile=task;DispatchQueue.main.asyncAfter(deadline:.now()+1.2,execute:task)
+    func tick() {
+        let previous = now
+        now = Date().timeIntervalSince1970
+        checkApprovals(since: previous)
+        scheduleDeadline()
     }
-    func tick(){
-        let time=Date().timeIntervalSince1970
-        let previous=now
-        now=time
-        if last != nil && !feed.process.isRunning {online=false}
+
+    private func scheduleDeadline() {
+        // A quiet board needs no heartbeat. Wake for the next real transition.
         pulse?.invalidate()
-        checkApprovals(since:previous)
-        let phaseDelay=data.tasks.values.compactMap{e->Double? in
-            guard let a=e.activity else{return nil}
-            let seconds:Double
-            switch e.status(true,time){
-            case .attention:seconds=300
+        pulse = nil
+        var deadline = Double.infinity
+        for entry in data.tasks.values {
+            let archive = ageStamp(entry) + Self.archiveInterval
+            if archive > now { deadline = min(deadline, archive) }
+            guard let activity = entry.activity else { continue }
+            switch entry.status(true, now) {
+            case .attention: deadline = min(deadline, activity.time + 300)
             case .running:
-                if let ready=a.approvalAt {return ready-time}
-                seconds=900
-            case .finished:guard e.showCheck(at:time) else{return nil};seconds=3600
-            default:return nil
+                deadline = min(deadline, activity.approvalAt ?? activity.time + 900)
+                if let pending = pendingRequests[entry.id], pending.turn == activity.turn,
+                   let ready = pending.reviewAt, ready > now {
+                    deadline = min(deadline, ready)
+                }
+            case .finished: if entry.showCheck(at: now) { deadline = min(deadline, activity.time + 3600) }
+            default: break
             }
-            return max(0.1,a.time+seconds-time)
-        }.min() ?? 150
-        let ageDelay=data.tasks.values.map{ageStamp($0)+Self.archiveInterval-time}.filter{$0>0}.min() ?? 150
-        let delay=min(ageDelay,phaseDelay)
-        pulse=Timer.scheduledTimer(withTimeInterval:min(150,delay+0.05),repeats:false){[weak self] _ in self?.tick()}
-        checkQuestions()
+        }
+        if deadline.isFinite {
+            pulse = Timer.scheduledTimer(withTimeInterval: max(0.05, deadline - Date.now.timeIntervalSince1970 + 0.05), repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+        }
     }
-    // Question cards have no PermissionRequest hook. Check only active turns,
-    // using the same serial connection as history and usage.
-    private func checkQuestions() {
-        guard !readingQuestions, questionTimer==nil else {return}
-        var turns=[String:String]()
-        if online && feed.process.isRunning {
-            for entry in data.tasks.values where data.done[entry.id]==nil && !data.isProjectHidden(entry) {
-                if entry.status(true,now).isActive {turns[entry.id]=entry.activity?.turn}
-            }
-        }
-        guard !turns.isEmpty else {
-            if !pendingQuestions.isEmpty {pendingQuestions=[:]}
-            return
-        }
-        readingQuestions=true
-        let reader=feed, active=turns
-        requests.async { [weak self] in
-            let pending=reader.pendingQuestions(active)
-            DispatchQueue.main.async { [weak self] in
-                guard let self else {return}
-                self.readingQuestions=false
-                guard self.feed === reader, self.online else {self.checkQuestions();return}
-                if self.pendingQuestions != pending {self.pendingQuestions=pending}
-                self.questionTimer=Timer.scheduledTimer(withTimeInterval:2,repeats:false){[weak self] _ in
-                    self?.questionTimer=nil
-                    self?.checkQuestions()
+
+    // Only one surface watches requests. The menu includes every
+    // visible project, even if the board has a narrower selection or search.
+    func activeTurns(in blocks: [TaskBlock], menu: Bool = false) -> [String: WatchedTurn] {
+        guard online, codexRunning, menu == menuVisible, menu || boardVisible else { return [:] }
+        var turns = [String: WatchedTurn]()
+        for block in blocks where !block.archived {
+            for entry in block.items where entry.status(true, now).isActive {
+                if let turn = entry.activity?.turn, let file = sessionFiles[entry.id] {
+                    turns[entry.id] = WatchedTurn(turn: turn, file: file)
                 }
             }
+        }
+        return turns
+    }
+
+    func watchRequests(_ turns: [String: WatchedTurn]) async {
+        guard !turns.isEmpty else { return }
+        for await pending in WatchedTurn.updates(for: turns) {
+            guard !Task.isCancelled else { return }
+            pendingRequests = pending
         }
     }
     private func checkApprovals(since previous:Double) {
@@ -214,9 +215,8 @@ final class Desk:ObservableObject {
     func checkmark(_ block:TaskBlock)->Checkmark {
         block.items.lazy.map(checkmark).max(by:{$0.rawValue < $1.rawValue}) ?? .hidden
     }
-    var marks=[String:Double]()
-    var valid=true
-    var pendingImport=false
+    private var marks = [String: (stamp: Double, event: Activity?)]()
+    private var valid=true
     init(support:URL=home.appendingPathComponent("Library/Application Support/Agent Desk")){
         file=support.appendingPathComponent("tasks.json")
         eventDirectory=support.appendingPathComponent("Events")
@@ -226,53 +226,41 @@ final class Desk:ObservableObject {
             catch {valid=false;self.error="Cannot read tasks.json. Saving paused to preserve it."}
         }
     }
-    func save(){
+    private func save(){
         guard valid else{return}
         do {try JSONEncoder().encode(data).write(to:file,options:.atomic)}
         catch {self.error="Could not save your task list."}
     }
-    func start(){
+    func start() {
         watch()
-        refresh(true)
         events()
+        refresh(true)
     }
-    var lastHook=0.0
-    var pending=[String:Int]()
-    var discovery:DispatchWorkItem?
-    func planSync(_ stamp:Double){
-        lastHook=max(lastHook,stamp)
-        guard timer==nil else{return}
-        let delay=lastHook+180-Date().timeIntervalSince1970
-        guard delay>0 else{return}
-        timer=Timer.scheduledTimer(withTimeInterval:min(60,delay),repeats:false){[weak self] _ in
-            guard let self else{return}
-            self.timer=nil
-            self.refresh()
-            self.planSync(self.lastHook)
+
+    // Combine sends, completions and discovery into one targeted history read.
+    // A new chat can take a few seconds to appear in the state database.
+    private var pending = [String:Int]()
+    private var discovery: DispatchWorkItem?
+    private let delays = [0.5, 1, 3, 8, 20]
+    var pendingLookups: [String:Int] {
+        if boardVisible || menuVisible { return pending }
+        // An opt-in approval alert needs the new chat's title and project.
+        // Allow one event-driven lookup, never a background retry.
+        guard data.notify else { return [:] }
+        return pending.filter { id, attempt in
+            attempt == 0 && data.tasks[id] == nil && marks[id]?.event?.approvalAt != nil
         }
     }
-    func discover(_ delay:Double=0.15){
-        guard discovery==nil,!pending.isEmpty else{return}
-        let job=DispatchWorkItem{[weak self] in
-            guard let self else{return}
-            self.discovery=nil
-            guard !self.pending.isEmpty else{return}
-            if self.busy {self.discover(0.35);return}
-            self.refresh(false,ids:Array(self.pending.keys.prefix(100)))
+    private func discover() {
+        guard !busy, let attempt = pendingLookups.values.min() else { return }
+        discovery?.cancel()
+        let job = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let ids = Array(self.pendingLookups.keys.prefix(100))
+            if !ids.isEmpty { self.refresh(ids: ids) }
         }
-        discovery=job
-        DispatchQueue.main.asyncAfter(deadline:.now()+delay,execute:job)
-    }
-    func completeLookup(_ ids:[String],_ found:Set<String>){
-        guard !ids.isEmpty else{return}
-        let delays=[1.0,3,8,20]
-        var delay=20.0
-        for id in ids {
-            let i=pending[id] ?? 0
-            if found.contains(id) || i>=delays.count {pending[id]=nil}
-            else {pending[id]=i+1;delay=min(delay,delays[i])}
-        }
-        discover(delay)
+        discovery = job
+        DispatchQueue.main.asyncAfter(deadline: .now() + delays[attempt], execute: job)
     }
     // Hook files and history rows can arrive in any order. Compare send and
     // completion times across the whole batch before marking a reply opened.
@@ -281,7 +269,9 @@ final class Desk:ObservableObject {
         var next=data
         var leftAt:Double?
         func noteSend(_ id:String,_ time:Double?) {
-            guard let chat=currentChat, id != chat.id, let time, time > chat.since else {return}
+            // Replaying a known prompt during a history refresh isn't a new send.
+            guard let chat = currentChat, id != chat.id, let time,
+                  time > chat.since, time > (data.tasks[id]?.lastPromptAt ?? 0) else { return }
             leftAt=min(leftAt ?? time,time)
         }
         for (id,time) in promptTimes {
@@ -305,35 +295,81 @@ final class Desk:ObservableObject {
         if next != data {data=next}
         return changes
     }
-    func refresh(_ force:Bool=false,ids:[String]=[]){
-        guard !busy else{if force {pendingImport=true};return};busy=true
-        let size=limit,reader=feed
-        let legacy = last==nil && ids.isEmpty ? Set(data.tasks.values.filter{$0.lastPromptAt==nil}.map(\.id)) : []
-        requests.async {
-            let snapshot=try? reader.load(size,force,ids:ids)
-            let found=Set(snapshot?.0.map(\.id) ?? [])
-            let backfill=snapshot == nil ? [:] : reader.promptTimes(for:legacy.subtracting(found))
-            DispatchQueue.main.async {
-                self.busy=false
-                guard let (list,count)=snapshot else {self.online=false;reader.close();self.feed=Feed();self.completeLookup(ids,[]);self.pendingImport=false;if self.checking {self.finish("Refresh failed")};return}
-                self.trusted=count; self.online=true;if ids.isEmpty {self.last=Date()}
-                self.completeLookup(ids,found)
-                let updates=list.map{ row in
-                    var entry=row
-                    if entry.activity == nil,let old=self.data.tasks[entry.id]?.activity, old.time >= entry.updated,["PreModelRequest","UserPromptSubmit","PermissionRequest","Stop","Interrupt"].contains(old.event){entry.activity=old}
-                    if let old=self.data.tasks[entry.id]?.activity,let fresh=entry.activity,
-                        old.turn != fresh.turn,old.time > fresh.time,old.time > entry.updated+1 {entry.activity=old}
-                    if let event=self.readEvent(entry.id) {entry.accept(event)}
-                    return entry
+    func refreshIfNeeded() {
+        tick()
+        if !online || (last ?? .distantPast).timeIntervalSinceNow < -60 { refresh() }
+        else { discover() }
+    }
+
+    func refresh(_ force: Bool = false, ids: [String] = [], limit: Int = 30) {
+        guard !busy else {
+            if force { queuedLimit = max(queuedLimit ?? 0, limit) }
+            return
+        }
+        busy = true
+        discovery?.cancel()
+        // Leave any hook arriving during this read queued for the next one.
+        let batch = ids.isEmpty ? pending : pending.filter { ids.contains($0.key) }
+        for id in batch.keys { pending[id] = nil }
+        if !feed.process.isRunning {
+            if feed.process.executableURL != nil { feed = Feed() }
+            feed.process.terminationHandler = { [weak self] process in
+                DispatchQueue.main.async {
+                    if self?.feed.process === process { self?.online = false }
                 }
-                let changes=self.ingest(updates,promptTimes:backfill)
-                if force && self.checking {self.finish(changes==0 ? "Up to date · \(list.count) checked":"Updated \(changes) of \(list.count) chats")}
-                self.events()
-                self.tick()
-                if size>30 && ids.isEmpty {self.limit=30}
-                if self.pendingImport {self.pendingImport=false;self.refresh(true)}
             }
         }
+        let saved = data.tasks
+        let legacy = last == nil && ids.isEmpty ? Set(saved.values.filter { $0.lastPromptAt == nil }.map(\.id)) : []
+        Task {
+            let snapshot = await withFeed { feed in
+                let list = try feed.load(limit, ids: ids, saved: saved)
+                let backfill = feed.promptTimes(for: legacy.subtracting(list.map(\.id)))
+                return (list, backfill, force ? feed.trustedHooks() : nil, feed.sessionFiles)
+            }
+            busy = false
+            defer {
+                for (id, attempt) in batch where data.tasks[id] == nil && pending[id] == nil {
+                    let next = ids.isEmpty ? attempt : attempt + 1
+                    if next < delays.count { pending[id] = next }
+                }
+                if let limit = queuedLimit {
+                    queuedLimit = nil
+                    refresh(true, limit: limit)
+                } else { discover() }
+            }
+            guard let (list, backfill, count, files) = snapshot else {
+                online = false
+                feed.close()
+                feed = Feed()
+                if checking && queuedLimit == nil { finish("Refresh failed") }
+                return
+            }
+            if let count { trusted = count }
+            sessionFiles = files
+            online = feed.process.isRunning
+            last = .now
+            let changes = ingest(list.map(reconcile), promptTimes: backfill)
+            if force && checking && queuedLimit == nil {
+                checkUsage(true)
+                finish(changes == 0 ? "Up to date · \(list.count) checked" : "Updated \(changes) of \(list.count) chats")
+            }
+            tick()
+        }
+    }
+
+    private func reconcile(_ row: Entry) -> Entry {
+        var entry = row
+        if let old = data.tasks[row.id]?.activity {
+            if entry.activity == nil, old.time >= entry.updated, Hooks.names.contains(old.event) { entry.activity = old }
+            if let fresh = entry.activity, old.turn != fresh.turn,
+               old.time > fresh.time, old.time > entry.updated + 1 { entry.activity = old }
+        }
+        if let mark = marks[row.id], let event = mark.event ?? readEvent(row.id) {
+            if mark.event == nil { marks[row.id]?.event = event }
+            entry.accept(event)
+        }
+        return entry
     }
     private func readEvent(_ id:String)->Activity? {
         let url=eventDirectory.appendingPathComponent(id+".json")
@@ -343,29 +379,35 @@ final class Desk:ObservableObject {
     func events(){
         let time=Date().timeIntervalSince1970
         var updates=[Entry](), prompts=[String:Double]()
+        let queued = pendingLookups.count
         guard let files=try? FileManager.default.contentsOfDirectory(at:eventDirectory,includingPropertiesForKeys:[.contentModificationDateKey]) else{return}
         for url in files where url.pathExtension=="json" {
             let id=url.deletingPathExtension().lastPathComponent
-            guard UUID(uuidString:id) != nil,let stamp=try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970,marks[id] != stamp else {continue}
-            marks[id]=stamp
-            if time-stamp < 180 {planSync(stamp)}
+            guard UUID(uuidString:id) != nil,let stamp=try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970,marks[id]?.stamp != stamp else {continue}
+            let event = (data.tasks[id] != nil || time - stamp < 180) ? readEvent(id) : nil
+            marks[id] = (stamp, event)
             guard var e=data.tasks[id] else {
                 // A new chat can receive a message before it appears in history.
-                if let chat=currentChat,stamp>=chat.since {prompts[id]=readEvent(id)?.submittedAt}
-                if time-stamp<180 && pending[id]==nil {pending[id]=0;discover()}
+                if let chat=currentChat,stamp>=chat.since {prompts[id]=event?.submittedAt}
+                if time - stamp < 180 && pending[id] == nil { pending[id] = 0 }
                 continue
             }
-            if let event=readEvent(id) {e.accept(event)}
-            if e != data.tasks[id] {updates.append(e)}
-            if ["Stop","Interrupt"].contains(e.activity?.event ?? "") && time-stamp<10 {afterEvent()}
+            guard let event else { continue }
+            let previous = e
+            e.accept(event)
+            guard e != previous else { continue }
+            updates.append(e)
+            if e.lastPromptAt != previous.lastPromptAt || e.activity?.turn != previous.activity?.turn
+                || event.event == "Stop" || event.event == "Interrupt" {
+                pending[id] = 0
+            }
         }
-        if !updates.isEmpty || !prompts.isEmpty {
-            if ingest(updates,promptTimes:prompts)>0 {tick()}
-        }
+        if pendingLookups.count > queued { discover() }
+        if !updates.isEmpty || !prompts.isEmpty, ingest(updates, promptTimes: prompts) > 0 { tick() }
     }
     func phase(_ e:Entry)->Phase {
-        let p=e.status(online,now,questionTurn:pendingQuestions[e.id])
-        if p.isActive && NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").isEmpty {return .unknown}
+        let p=e.status(online,now,pending:pendingRequests[e.id])
+        if p.isActive && !codexRunning {return .unknown}
         return p
     }
     func title(_ e:Entry)->String {data.aliases[e.id] ?? e.title}
@@ -388,17 +430,17 @@ final class Desk:ObservableObject {
         data=next
         selection.subtract(ids)
     }
-    func restore(_ ids:Set<String>){
-        var next=data
-        var dates=next.restoredAt ?? [:]
-        let time=Date().timeIntervalSince1970
+    func restore(_ ids: Set<String>, resetAt time: Double? = Date.now.timeIntervalSince1970) {
+        guard !ids.isEmpty else { return }
+        var next = data
+        if time != nil && next.restoredAt == nil { next.restoredAt = [:] }
         for id in ids where next.tasks[id] != nil {
-            next.done[id]=nil
-            dates[id]=time
+            next.done[id] = nil
+            if let time { next.restoredAt?[id] = time }
         }
-        next.restoredAt=dates
-        data=next
+        data = next
         selection.subtract(ids)
+        if time != nil { scheduleDeadline() }
     }
     func canDragBack(_ id:String,at time:Double)->Bool {
         guard data.done[id] != nil,let entry=data.tasks[id] else {return false}
@@ -406,19 +448,10 @@ final class Desk:ObservableObject {
     }
     func dragBack(_ ids:Set<String>,at time:Double=Date().timeIntervalSince1970){
         // Undo only the manual archive. Explicit Restore grants a fresh hour.
-        let eligible=ids.filter{canDragBack($0,at:time)}
-        guard !eligible.isEmpty else {return}
-        var next=data
-        for id in eligible {next.done[id]=nil}
-        data=next
-        selection.subtract(eligible)
-    }
-    func inactive(_ e:Entry)->Bool {
-        guard now-ageStamp(e)>=Self.archiveInterval else {return false}
-        return !phase(e).isActive
+        restore(ids.filter { canDragBack($0, at: time) }, resetAt: nil)
     }
     func summary(_ b:TaskBlock)->Phase {
-        b.items.map(phase).min(by:{$0.rawValue<$1.rawValue}) ?? .unknown
+        b.items.lazy.map(phase).min(by:{$0.rawValue<$1.rawValue}) ?? .unknown
     }
     func blocks(menu:Bool=false,newestLast:Bool=false)->[TaskBlock] {
         let key=menu ? "all":selected
@@ -436,7 +469,7 @@ final class Desk:ObservableObject {
         for (id,items) in map {
             let group=data.groups.first{$0.id==id}
             // Classify the whole group before search filters out any active members.
-            let aged=items.allSatisfy{data.done[$0.id] != nil || inactive($0)}
+            let aged=items.allSatisfy{data.done[$0.id] != nil || now - ageStamp($0) >= Self.archiveInterval}
             let matches=items.filter{e in
                 q.isEmpty || [title(e),e.title,project(e) ?? "",group?.name ?? "",e.path].contains{$0.localizedCaseInsensitiveContains(q)}
             }
@@ -457,11 +490,6 @@ final class Desk:ObservableObject {
         }
         return result
     }
-    func move(_ ids:Set<String>,_ group:String?){
-        var next=data
-        for id in ids where next.tasks[id] != nil {next.membership[id]=group}
-        data=next
-    }
     func open(_ e:Entry, at time:Double=Date().timeIntervalSince1970, using launch:(URL)->Bool = NSWorkspace.shared.open){
         guard launch(e.url) else {error="Unable to open Codex.";openWindow?();return}
         currentChat=(e.id,time)
@@ -480,7 +508,13 @@ final class Desk:ObservableObject {
     }
     func group(_ ids:Set<String>){
         guard let name=edit("New Group","New Group") else{return}
-        let g=Folder(name:name);data.groups.append(g);move(ids,g.id);selected=g.id;query=""
+        let group = Folder(name: name)
+        var next = data
+        next.groups.append(group)
+        next.move(ids, to: group.id)
+        data = next
+        selected = group.id
+        query = ""
     }
     func alias(_ e:Entry){
         if let s=edit("Local task name",title(e),allowEmpty:true){data.aliases[e.id]=s.isEmpty || s==e.title ? nil:s}

@@ -12,7 +12,7 @@ private struct BarSymbol: View {
 }
 
 struct SettingsButton: View {
-    @ObservedObject var d: Desk
+    let d: Desk
 
     var body: some View {
         Button {
@@ -25,7 +25,7 @@ struct SettingsButton: View {
 }
 
 struct NewGroupButton: View {
-    @ObservedObject var d: Desk
+    let d: Desk
 
     var body: some View {
         Button {
@@ -107,7 +107,7 @@ private struct TaskSearch: View {
 }
 
 struct TaskHeader: View {
-    @ObservedObject var d: Desk
+    @Bindable var d: Desk
     let small: Bool
     @State private var previousList = "all"
 

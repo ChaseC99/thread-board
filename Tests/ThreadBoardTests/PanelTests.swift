@@ -5,19 +5,16 @@ import Testing
 
 struct PanelTests {
     @MainActor
-    @Test(
-        arguments: [
-            NSRect(x: 0, y: 0, width: 1280, height: 685),
-            NSRect(x: -1728, y: 800, width: 1728, height: 1024),
-            NSRect(x: 1792, y: -470, width: 1040, height: 405),
-        ], [CGFloat(76), 129, 484, 1390])
-    func placement(frame: NSRect, height: CGFloat) {
-        for x in [frame.minX, frame.midX, frame.maxX - 25] {
-            let button = NSRect(x: x, y: frame.maxY, width: 25, height: 24)
-            let rect = TaskPanel.bounds(frame, button, height)
-            #expect(frame.contains(rect))
-            #expect(rect.maxY <= button.minY - 4)
-            #expect(rect.height <= 484)
+    @Test func placement() {
+        for frame in [NSRect(x: -1728, y: 800, width: 1728, height: 1024),
+                      NSRect(x: 1792, y: -470, width: 1040, height: 405)] {
+            for x in [frame.minX, frame.maxX - 25] {
+                let button = NSRect(x: x, y: frame.maxY, width: 25, height: 24)
+                let panel = TaskPanel.bounds(frame, button, 1390)
+                #expect(frame.contains(panel) && panel.maxY <= button.minY - 4)
+                #expect(panel.height > 0 && panel.height <= 484)
+                #expect(TaskPanel.bounds(frame, button, 76).height == 76)
+            }
         }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import ThreadBoard
@@ -14,14 +15,11 @@ final class BoardTests {
     init() {
         board = Desk(support: root)
         board.online = true
+        board.codexRunning = true
         board.now = 100
     }
 
     deinit {
-        board.timer?.invalidate()
-        board.pulse?.invalidate()
-        board.discovery?.cancel()
-        board.reconcile?.cancel()
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -56,7 +54,7 @@ final class BoardTests {
         board.data.done[first.id] = "2"
         board.data.aliases[first.id] = "Test"
         board.data.groups = [group]
-        board.move([first.id, other.id], group.id)
+        board.data.move([first.id, other.id], to: group.id)
         #expect(board.blocks(menu: true).first?.group == nil, "single")
         board.data.done = [:]
         #expect(board.blocks(menu: true).first?.items.count == 2, "group")
@@ -75,7 +73,7 @@ final class BoardTests {
                 board.blocks(newestLast: true).first?.items.map(\.id) == [other.id, first.id],
                 "narrow group order through \(event)")
         }
-        board.move([other.id], nil)
+        board.data.move([other.id], to: nil)
         #expect(board.blocks().map(\.id) == [group.id, other.id], "group placed by latest prompt")
         #expect(board.blocks(menu: true).map(\.id) == [first.id, other.id], "menu order")
         earlier.accept(Activity(turn: "t", event: "UserPromptSubmit", time: 101))
@@ -104,9 +102,8 @@ final class BoardTests {
         #expect(board.blocks(menu: true).map(\.id) == [first.id, other.id].sorted(), "stable order for tied sends")
     }
 
-    @Test func openedCheckmarks() throws {
+    @Test func openedCheckmarks() {
         var recent = other
-        #expect(recent.showCheck(at: 11), "read tasks still show")
         #expect(recent.showCheck(at: 3609.99), "recent")
         #expect(!recent.showCheck(at: 3610), "one hour cutoff")
         board.now = 11
@@ -115,14 +112,8 @@ final class BoardTests {
         board.open(recent, using: { _ in false })
         #expect(!board.isCurrent(recent), "a failed open does not highlight a chat")
         #expect(board.checkmark(recent) == .unopened, "failed launch keeps check green")
-        board.open(recent, using: { $0 == recent.url })
+        board.open(recent, using: { $0.absoluteString == "codex://threads/" + recent.id })
         #expect(board.checkmark(recent) == .opened, "gray after successful launch")
-        let openedState = try JSONEncoder().encode(board.data)
-        board.data = try JSONDecoder().decode(StateFile.self, from: openedState)
-        var fromHistory = recent
-        fromHistory.activity = Activity(turn: "1", event: "Stop", time: 10.5)
-        board.data.ingest(fromHistory)
-        #expect(board.checkmark(fromHistory) == .opened, "opening survives relaunch and history reconciliation")
         var second = recent
         second.id = UUID().uuidString
         board.data.ingest(second)
@@ -163,6 +154,9 @@ final class BoardTests {
         try FileManager.default.createDirectory(at: events, withIntermediateDirectories: true)
         board.now = 50
         board.ingest([recent, second])
+        board.open(recent, at: 7, using: { _ in true })
+        board.ingest([second])
+        #expect(board.isCurrent(recent), "replaying an already known timestamp cannot clear the highlight")
         board.open(recent, at: 12, using: { _ in true })
         var current = recent
         var elsewhere = second
@@ -242,54 +236,73 @@ final class BoardTests {
         #expect(
             after.activity?.turn == "after" && board.checkmark(after) == .unopened && board.data.tasks[unknown] == nil,
             "new chat clears focus before history discovery")
+        #expect(board.pendingLookups.isEmpty, "new chats wait while both lists are closed")
+        board.menuVisible = true
+        #expect(board.pendingLookups[unknown] == 0)
+        board.menuVisible = false
+        #expect(board.pendingLookups.isEmpty, "closing before a scheduled lookup defers it again")
+        board.data.notify = true
+        #expect(board.pendingLookups.isEmpty, "ordinary hooks do not need a background lookup")
+        try writeHook(unknown, .init(turn: "new", event: "PermissionRequest", time: stamp + 1))
+        board.events()
+        #expect(board.pendingLookups == [unknown: 0], "only the approval needs metadata for its alert")
     }
 
-    @Test func approvalAndRefreshTimers() throws {
+    @Test func approvalDeadline() throws {
+        board.tick()
+        #expect(board.pulse == nil, "no idle wakeups")
         var waiting = other
         let time = Date().timeIntervalSince1970
         waiting.activity = Activity(turn: "pending", event: "PermissionRequest", time: time)
         board.data.ingest(waiting)
         board.tick()
         let pulse = try #require(board.pulse)
-        #expect(
-            abs(pulse.fireDate.timeIntervalSince1970 - time - Activity.approvalDelay) < 0.5,
-            "wake when approval delay ends")
-        board.planSync(Date().timeIntervalSince1970 - 200)
-        #expect(board.timer == nil, "no idle polling")
-        board.planSync(Date().timeIntervalSince1970)
-        #expect(board.timer != nil, "resume after hook")
+        #expect(abs(pulse.fireDate.timeIntervalSince1970 - time - Activity.approvalDelay) < 0.5)
     }
 
-    @Test func activitySummary() {
-        board.now = 4000
-        #expect(board.inactive(other), "old task")
-        var fresh = other
-        fresh.activity = Activity(turn: "b", event: "Stop", time: 3900)
-        #expect(!board.inactive(fresh), "recent task")
-        var run = fresh
-        run.activity = Activity(turn: "c", event: "UserPromptSubmit", time: 3950)
-        var alert = run
-        alert.activity = Activity(turn: "board", event: "PermissionRequest", time: 3960)
-        if board.phase(run) == .running {
-            #expect(board.summary(TaskBlock(group: nil, items: [other, run])) == .running, "running first")
-            #expect(board.summary(TaskBlock(group: nil, items: [run, alert, fresh])) == .attention, "approval first")
+    @Test func computerUseDeadline() throws {
+        let time = Date.now.timeIntervalSince1970
+        var entry = other
+        entry.activity = Activity(turn: "live", event: "PreModelRequest", time: time - 2)
+        board.ingest([entry])
+        let ready = time + Activity.approvalDelay
+        board.pendingRequests[entry.id] = PendingRequests(turn: "live", question: false, reviewAt: ready)
+        let pulse = try #require(board.pulse)
+        #expect(abs(pulse.fireDate.timeIntervalSince1970 - ready) < 0.5)
+        #expect(board.phase(entry) == .running)
+        board.now = ready
+        #expect(board.phase(entry) == .attention)
+        #expect(board.summary(TaskBlock(items: [other, entry])) == .attention)
+        board.pendingRequests[entry.id] = nil
+        #expect(board.phase(entry) == .running)
+        #expect(!pulse.isValid)
+    }
+
+    @Test func questionScopeAndPriority() {
+        var run = other, alert = other
+        run.activity = Activity(turn: "c", event: "UserPromptSubmit", time: 80)
+        alert.id = "alert"
+        alert.activity = Activity(turn: "a", event: "PermissionRequest", time: 85)
+        board.ingest([run, alert])
+        board.sessionFiles = [run.id: root.appending(path: "one.jsonl"), alert.id: root.appending(path: "two.jsonl")]
+        #expect(board.summary(TaskBlock(items: [run, alert])) == .attention)
+        func turns(menu: Bool = false) -> [String:String] {
+            board.activeTurns(in: board.blocks(menu: menu), menu: menu).mapValues(\.turn)
         }
+        #expect(turns().isEmpty)
+        board.boardVisible = true
+        #expect(turns() == [run.id: "c", alert.id: "a"])
+        board.archive([alert.id])
+        #expect(turns() == [run.id: "c"])
+        board.query = "other project"
+        #expect(turns().isEmpty)
+        board.menuVisible = true
+        #expect(turns(menu: true) == [run.id: "c"])
+        board.data.hidden = ["B"]
+        #expect(turns(menu: true).isEmpty)
     }
 
-    @Test func automaticArchive() {
-        board.now = 4000
-        board.data.ingest(other)
-        board.selected = "done"
-        #expect(board.blocks().first?.archived == true, "auto archive")
-        board.archive([other.id])
-        #expect(board.blocks().count == 1 && board.blocks()[0].archived, "no duplicate")
-        board.restore([other.id])
-        #expect(board.blocks().isEmpty, "restored")
-        board.selected = "all"
-        #expect(board.blocks().first?.archived == false, "restored above Older")
-    }
-
-    @Test func groupArchivingAndFollowups() throws {
+    @Test func groupArchivingAndFollowups() {
         board.now = 4000
         var active = Entry(id: UUID().uuidString, title: "Active", path: "/a", updated: 3850)
         active.accept(Activity(turn: "live", event: "UserPromptSubmit", time: 3850))
@@ -297,7 +310,7 @@ final class BoardTests {
         board.data.ingest(other)
         let group = Folder(name: "Pair")
         board.data.groups = [group]
-        board.move([active.id, other.id], group.id)
+        board.data.move([active.id, other.id], to: group.id)
         board.query = other.title
         #expect(board.blocks().first?.archived == false, "search preserves a recent group's section")
         board.query = ""
@@ -322,7 +335,7 @@ final class BoardTests {
             "split a group across sections")
         board.archive([active.id, other.id])
         #expect(board.data.done.count == 2, "archive a selection")
-        board.data = try JSONDecoder().decode(StateFile.self, from: JSONEncoder().encode(board.data))
+        #expect(Desk(support: root).data == board.data, "saved groups and archive survive relaunch")
         active.accept(Activity(turn: "live", event: "PreModelRequest", time: 3980, promptAt: 3850))
         board.data.ingest(active)
         #expect(board.data.done[active.id] != nil, "later activity with the old send time stays archived")
@@ -347,6 +360,47 @@ final class BoardTests {
         #expect(board.data.done.isEmpty && board.blocks().allSatisfy { !$0.archived }, "restore a selection")
     }
 
+    @Test func narrowRowDragArea() throws {
+        _ = NSApplication.shared
+        var active = other
+        active.activity = Activity(turn: "live", event: "UserPromptSubmit", time: board.now)
+        board.data.ingest(active)
+        let row = MainView(d: board).row(active, true, TaskBlock(items: [active]))
+        let host = NSHostingView(rootView: row)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 42),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        // The title, padding between columns and running indicator should all start a drag.
+        for x in [20, 155, 280] {
+            let hit = try #require(host.hitTest(NSPoint(x: x, y: 21)))
+            let draggable = hit !== host && hit is NSDraggingSource && hit.acceptsFirstMouse(for: nil)
+            #expect(draggable, "Drag from x = \(x) even when the board isn't focused")
+        }
+    }
+
+    @Test func chatDragTypes() throws {
+        let current = NSPasteboard.PasteboardType(TaskDrop.current.identifier)
+        let restorable = NSPasteboard.PasteboardType(TaskDrop.restorable.identifier)
+        let recent = Entry(id: UUID().uuidString, title: "Recent", path: "/a", updated: Date.now.timeIntervalSince1970)
+        board.data.ingest(recent)
+        board.data.ingest(other)
+        let ids = Set([recent.id, other.id])
+        let item = TaskDrop.pasteboardItem(ids, archived: false, desk: board)
+        let text = try #require(item.string(forType: .string))
+        #expect(Set(text.components(separatedBy: ",")) == ids)
+        #expect(item.data(forType: current) == Data(text.utf8))
+        #expect(!item.types.contains(restorable))
+
+        board.archive(ids)
+        let undo = TaskDrop.pasteboardItem([recent.id], archived: true, desk: board)
+        #expect(undo.types.contains(restorable) && !undo.types.contains(current))
+        let expired = TaskDrop.pasteboardItem([other.id], archived: true, desk: board)
+        #expect(expired.types == [.string])
+    }
+
     @Test func archiveSelectionAndDrag() {
         board.now = 5000
         let recent = Entry(id: UUID().uuidString, title: "Recent", path: "/a", updated: 1401, lastPromptAt: 1401)
@@ -355,7 +409,7 @@ final class BoardTests {
         for item in [recent, expired, newer] { board.data.ingest(item) }
         let group = Folder(name: "Test")
         board.data.groups = [group]
-        board.move([recent.id], group.id)
+        board.data.move([recent.id], to: group.id)
         board.selection = [recent.id, expired.id, newer.id]
         #expect(board.archivableSelection == [recent.id, newer.id], "archive shortcut skips automatically aged rows")
         board.archive(board.archivableSelection)

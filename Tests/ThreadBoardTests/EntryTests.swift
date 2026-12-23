@@ -12,7 +12,8 @@ struct EntryTests {
         #expect(a.status(false, 6) == .unknown, "disconnected")
         #expect(a.status(true, 950) == .unknown, "stale")
         a.accept(.init(turn: "1", event: "PermissionRequest", time: 5))
-        #expect(a.status(true, 6, questionTurn: "1") == .input, "a question takes priority over a permission check")
+        let question = PendingRequests(turn: "1", question: true, reviewAt: nil)
+        #expect(a.status(true, 6, pending: question) == .input, "a question takes priority over a permission check")
         let showAt = 5 + Activity.approvalDelay
         #expect(a.status(true, showAt - 0.01) == .running, "keep spinner during automatic review")
         #expect(a.status(true, showAt) == .attention, "unresolved approval")
@@ -36,67 +37,105 @@ struct EntryTests {
     }
 
     @Test func questionCards() throws {
-        var a = Entry(id: UUID().uuidString, title: "One", path: "/a/A", updated: 1)
-        a.accept(.init(turn: "1", event: "UserPromptSubmit", time: 2))
-        func page(_ rows: String) throws -> QuestionPage {
-            try JSONDecoder().decode(QuestionPage.self, from: Data("{\"data\":[\(rows)]}".utf8))
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var reader = RequestReader(thread: "a", turn: "1")
+        func row(_ item: String, turn: String = "1") -> String {
+            #"{"type":"event_msg","payload":{"type":"item_completed","thread_id":"a","turn_id":"\#(turn)","item":\#(item)}}"# + "\n"
         }
-        let card =
-            #"{"turnId":"1","item":{"id":"card","type":"agentMessage","delivery":"async","questions":[{"title":"Choose","options":["A","B"]}]}}"#
-        let reply = #"{"turnId":"1","item":{"id":"reply","type":"userMessage","content":[{"type":"text","text":"A"}]}}"#
-        let work = #"{"turnId":"1","item":{"id":"work","type":"commandExecution"}}"#
-        let message =
-            #"{"turnId":"1","item":{"id":"message","type":"agentMessage","text":"Continue?","questions":null}}"#
-        let otherTurn = #"{"turnId":"2","item":{"id":"other","type":"userMessage"}}"#
-        var cursor = QuestionCursor(turn: "1")
-        cursor.apply(try page(message))
-        #expect(!cursor.waiting, "ordinary text does not trigger a hand")
-        cursor.apply(try page(card + "," + work))
-        #expect(cursor.waiting && cursor.lastID == "work", "question stays visible while tools run")
-        cursor.apply(try page(otherTurn))
-        cursor.apply(try page(""))
-        #expect(cursor.waiting && cursor.lastID == "work", "other turns and empty polls cannot clear a card")
-        #expect(a.status(true, 6, questionTurn: cursor.turn) == .input, "immediate question hand")
-        #expect(a.status(true, 6, questionTurn: "old") == .running, "late question from old turn ignored")
-        #expect(a.status(false, 6, questionTurn: cursor.turn) == .unknown, "offline hides question")
-        var done = a
-        done.accept(.init(turn: "1", event: "Stop", time: 8))
-        #expect(done.status(true, 9, questionTurn: cursor.turn) == .finished, "completion wins over late input status")
-        cursor.apply(try page(reply))
-        #expect(!cursor.waiting, "reply clears the hand")
-        var reopened = QuestionCursor(turn: "1")
-        reopened.apply(try page(reply + "," + work + "," + card))
-        #expect(!reopened.waiting && reopened.lastID == "reply", "newest-first history does not revive answered cards")
-        reopened.apply(try page(card))
-        #expect(reopened.waiting, "another card raises the hand again")
+        let card = row(#"{"type":"AgentMessage","questions":[{"title":"Choose"}]}"#)
+        let work = row(#"{"type":"CommandExecution"}"#)
+        let text = row(#"{"type":"AgentMessage","content":"Continue?"}"#)
+        let reply = #"{"type":"UserMessage"}"#
+        let initial = card + work + text + row(reply, turn: "2")
+        reader.consume(Data(text.utf8))
+        #expect(reader.pending == nil)
+        var other = RequestReader(thread: "other", turn: "1")
+        other.consume(Data(initial.utf8))
+        #expect(other.pending == nil)
+        reader.consume(Data((initial + row(reply)).utf8))
+        #expect(reader.pending == nil)
+
+        try Data((initial + row(reply).dropLast()).utf8).write(to: file)
+        let handle = try FileHandle(forUpdating: file)
+        defer { try? handle.close() }
+        var offset: UInt64 = 0
+        let first = try #require(SessionLog.read(handle, offset: &offset))
+        reader.consume(first)
+        #expect(reader.pending?.question == true)
+        let incomplete = try SessionLog.read(handle, offset: &offset)
+        #expect(incomplete == nil)
+        try handle.write(contentsOf: Data("\n".utf8))
+        let next = try #require(SessionLog.read(handle, offset: &offset))
+        #expect(String(decoding: next, as: UTF8.self) == row(reply))
+        reader.consume(next)
+        #expect(reader.pending == nil)
     }
 
-    @Test func resurfacingAndPersistence() throws {
-        var a = Entry(id: UUID().uuidString, title: "One", path: "/a/A", updated: 1)
-        let other = Entry(
-            id: UUID().uuidString, title: "Two", path: "/b/B", updated: 1,
-            activity: .init(turn: "1", event: "completed", time: 10), lastPromptAt: 8)
-        a.accept(.init(turn: "1", event: "UserPromptSubmit", time: 2))
-        a.accept(.init(turn: "1", event: "Stop", time: 9))
+    @Test func computerUseRequests() throws {
+        var reader = RequestReader(thread: "a", turn: "1")
+        let start = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"1"}}"# + "\n"
+        let call = #"{"timestamp":"1970-01-01T00:01:20.250Z","type":"response_item","payload":{"type":"function_call","status":"completed","name":"js","namespace":"mcp__cua_repl","call_id":"c"}}"# + "\n"
+        let result = #"{"type":"response_item","payload":{"type":"function_call_output","call_id":"c"}}"# + "\n"
+        let card = #"{"type":"event_msg","payload":{"type":"item_completed","thread_id":"a","turn_id":"1","item":{"type":"AgentMessage","questions":[{}]}}}"# + "\n"
+        let failed = #"{"type":"event_msg","payload":{"type":"item_completed","thread_id":"a","turn_id":"1","item":{"type":"McpToolCall","server":"cua_repl","id":"c","status":"failed"}}}"# + "\n"
+        reader.consume(Data((start + call + result).utf8))
+        #expect(reader.pending == nil, "already resolved on initial read")
+        reader.consume(Data(call.replacingOccurrences(of: "cua_repl", with: "node_repl").utf8))
+        #expect(reader.pending == nil, "other tools do not raise the hand")
+        reader.consume(Data(call.utf8))
+        reader.consume(Data(result.replacingOccurrences(of: #""c""#, with: #""different""#).utf8))
+        let pending = try #require(reader.pending)
+        let ready = 80.25 + Activity.approvalDelay
+        #expect(pending.reviewAt == ready)
+        var entry = Entry(id: "a", title: "Example", path: "/a", updated: 70)
+        entry.accept(.init(turn: "1", event: "PreModelRequest", time: 70))
+        #expect(entry.status(true, ready - 0.01, pending: pending) == .running)
+        #expect(entry.status(true, ready, pending: pending) == .attention)
+        #expect(entry.status(false, ready, pending: pending) == .unknown)
+        reader.consume(Data(card.utf8))
+        #expect(entry.status(true, ready, pending: reader.pending) == .input)
+        reader.consume(Data(failed.utf8))
+        #expect(reader.pending?.question == true && reader.pending?.reviewAt == nil)
+        entry.accept(.init(turn: "1", event: "Stop", time: 95))
+        #expect(entry.status(true, 100, pending: pending) == .finished)
+        entry.accept(.init(turn: "2", event: "UserPromptSubmit", time: 101))
+        #expect(entry.status(true, 102, pending: pending) == .running)
+
+        var next = RequestReader(thread: "a", turn: "2")
+        next.consume(Data((start + call).utf8))
+        #expect(next.pending == nil, "ignore a call from an earlier turn")
+        next.consume(Data((#"{"type":"turn_context","payload":{"turn_id":"2"}}"# + "\n" + call).utf8))
+        #expect(next.pending?.reviewAt == ready)
+        let second = call.replacingOccurrences(of: #""c""#, with: #""d""#)
+            .replacingOccurrences(of: "20.250", with: "21.250")
+        next.consume(Data(second.utf8))
+        next.consume(Data(result.utf8))
+        #expect(next.pending?.reviewAt == ready + 1, "each call has its own delay")
+        next.consume(Data(#"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"2"}}"#.utf8))
+        #expect(next.pending == nil, "interrupted calls can lack a tool result")
+    }
+
+    @Test func reuseOnlyUnchangedFinalTurns() {
+        var chat = Entry(id: "one", title: "One", path: "/a", updated: 8, lastPromptAt: 4)
+        chat.activity = Activity(turn: "1", event: "completed", time: 8)
+        #expect(chat.canReuseTurn(updated: 8, recency: 4))
+        #expect(!chat.canReuseTurn(updated: 9, recency: 4))
+        #expect(!chat.canReuseTurn(updated: 8, recency: 5))
+        chat.activity?.event = "unconfirmed"
+        #expect(!chat.canReuseTurn(updated: 8, recency: 4))
+    }
+
+    @Test func restoreOnNewTurn() {
+        var entry = Entry(id: "one", title: "One", path: "/a", updated: 1)
         var db = StateFile()
-        db.ingest(a)
-        db.done[a.id] = "1"
-        db.ingest(a)
-        #expect(db.done[a.id] != nil, "same turn")
-        a.accept(.init(turn: "2", event: "UserPromptSubmit", time: 10))
-        db.ingest(a)
-        #expect(db.done.isEmpty, "restore")
+        db.done[entry.id] = "1"
+        entry.accept(.init(turn: "2", event: "Interrupt", time: 10))
         db.resurface = false
-        db.done[a.id] = "2"
-        a.accept(.init(turn: "3", event: "Interrupt", time: 100))
-        db.ingest(a)
-        #expect(db.done[a.id] != nil && a.status(true, 110) == .stopped, "interrupt")
-        db.aliases[a.id] = "Test"
-        db.groups = [Folder(name: "Both")]
-        db.ingest(other)
-        let json = try JSONEncoder().encode(db)
-        let restored = try JSONDecoder().decode(StateFile.self, from: json)
-        #expect(restored == db, "persistence")
-        #expect(a.url.absoluteString == "codex://threads/" + a.id, "link")
+        db.ingest(entry)
+        #expect(db.done[entry.id] != nil)
+        db.resurface = true
+        db.ingest(entry)
+        #expect(db.done.isEmpty)
     }
 }

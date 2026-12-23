@@ -4,7 +4,7 @@ import UserNotifications
 
 struct SettingsView: View {
     var narrow: Bool
-    @ObservedObject var d: Desk
+    @Bindable var d: Desk
     @State var login = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -64,8 +64,7 @@ struct SettingsView: View {
                     "Review the five Thread Board hooks in Codex → Settings → Hooks. Approval alerts are hints. Long-running tasks without recent activity may show Unknown."
                 ).font(.callout).foregroundStyle(.secondary)
                 Button("Import up to 100 recent chats") {
-                    d.limit = 100
-                    d.refresh(true)
+                    d.refresh(true, limit: 100)
                 }
             }
             Section("Projects") {
@@ -107,11 +106,11 @@ struct SettingsView: View {
 }
 
 private struct HookSetup: View {
-    @ObservedObject var d: Desk
-    @State var confirm = false
+    let d: Desk
+    @State private var confirm = false
+    @State private var installed = false
 
     var body: some View {
-        let installed = Hooks.installed
         LabeledContent("Live activity") {
             Button(installed ? "Remove Hooks…" : "Set Up Hooks…") { confirm = true }
                 .confirmationDialog(
@@ -131,8 +130,9 @@ private struct HookSetup: View {
                                 }
                                 try Hooks.setup()
                             }
+                            installed = Hooks.installed
                             d.trusted = -1
-                            d.refresh(true)
+                            Task { d.trusted = await d.withFeed { $0.trustedHooks() } ?? -1 }
                         } catch { d.error = error.localizedDescription }
                     }
                 } message: {
@@ -141,5 +141,6 @@ private struct HookSetup: View {
                     )
                 }
         }
+        .onChange(of: d.manualRevision, initial: true) { installed = Hooks.installed }
     }
 }

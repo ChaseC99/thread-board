@@ -16,6 +16,12 @@ struct Entry:Identifiable,Codable,Equatable {
     var id:String, title:String, path:String, updated:Double
     var activity:Activity?
     var lastPromptAt:Double?
+    var recency: Double { lastPromptAt ?? updated }
+    // Live hooks and unconfirmed interruptions still need history reconciliation.
+    func canReuseTurn(updated stamp: Double, recency sent: Double?) -> Bool {
+        updated == stamp && (sent == nil || sent == lastPromptAt)
+            && ["completed", "failed", "interrupted"].contains(activity?.event ?? "")
+    }
     mutating func notePrompt(_ time:Double?) {
         if let time, time > (lastPromptAt ?? 0) {lastPromptAt=time}
     }
@@ -33,19 +39,19 @@ struct Entry:Identifiable,Codable,Equatable {
         return URL(filePath:path,directoryHint:.isDirectory).lastPathComponent
     }
     var url:URL { URL(string:"codex://threads/"+id)! }
-    func status(_ online:Bool, _ now:Double, questionTurn:String?=nil)->Phase {
+    func status(_ online:Bool, _ now:Double, pending:PendingRequests?=nil)->Phase {
         guard online, let a=activity else {return .unknown}
-        if let ready=a.approvalAt {
-            if questionTurn == a.turn && now-a.time < 300 {return .input}
-            if now < ready {return .running}
-            return now-a.time < 300 ? .attention : .unknown
-        }
         switch a.event {
         case "Stop","completed":return .finished
         case "failed","interrupted","Interrupt":return .stopped
-        case "UserPromptSubmit","PreModelRequest","inProgress":
-            guard now-a.time < 900 else {return .unknown}
-            return questionTurn == a.turn ? .input : .running
+        case "UserPromptSubmit","PreModelRequest","inProgress","PermissionRequest":
+            guard now-a.time < (a.approvalAt == nil ? 900 : 300) else {return .unknown}
+            if let pending, pending.turn == a.turn {
+                if pending.question {return .input}
+                if let ready=pending.reviewAt, now >= ready {return .attention}
+            }
+            if let ready=a.approvalAt, now >= ready {return .attention}
+            return .running
         default:return .unknown
         }
     }
@@ -69,46 +75,12 @@ enum Phase:Int {
     var label:String {["Needs input","Review request","Running","Finished","Stopped","Unknown"][rawValue]}
 }
 
-// Decode only the fields needed to recognize a question card and its reply.
-// Message text, options, answers, tool arguments and output are skipped.
-struct QuestionPage: Decodable {
-    struct Row: Decodable {
-        struct Item: Decodable {
-            struct Question: Decodable {}
-            let id: String
-            let type: String
-            let questions: [Question]?
-        }
-        let turnId: String
-        let item: Item
-    }
-    let data: [Row]
-}
-
-struct QuestionCursor {
-    let turn: String
-    var lastID: String?
-    var waiting = false
-
-    // Apply items in chronological order. Work can continue while a card is open.
-    mutating func consume(_ rows: [QuestionPage.Row]) {
-        for row in rows where row.turnId == turn {
-            lastID = row.item.id
-            if row.item.type == "userMessage" {waiting = false}
-            if row.item.type == "agentMessage", row.item.questions?.isEmpty == false {waiting = true}
-        }
-    }
-    mutating func apply(_ page: QuestionPage) {
-        if lastID == nil {consume(page.data.reversed())}
-        else {consume(page.data)}
-    }
-}
-
-enum Failure:Error { case offline,unsupported }
+enum Failure: Error { case offline, unsupported, methodUnavailable }
 final class Feed {
     let process=Process(), input=Pipe(), output=Pipe()
-    var buffer=Data(), serial=0
-    func start() throws {
+    private var buffer=Data(), serial=0
+    private func start() throws {
+        guard process.executableURL == nil else { throw Failure.offline }
         let paths=["/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex","/Applications/Codex.app/Contents/Resources/codex","/opt/homebrew/bin/codex","/usr/local/bin/codex"]
         guard let path=paths.first(where:{FileManager.default.isExecutableFile(atPath:$0)}) else {throw Failure.offline}
         process.executableURL=URL(fileURLWithPath:path)
@@ -120,66 +92,61 @@ final class Feed {
         try send(["method":"initialized"])
     }
     func close(){try? input.fileHandleForWriting.close();if process.isRunning {process.terminate()}}
-    func send(_ obj:Dict)throws {
+    private func send(_ obj:Dict)throws {
         var data=try JSONSerialization.data(withJSONObject:obj);data.append(10)
         try input.fileHandleForWriting.write(contentsOf:data)
     }
-    func response(_ method:String,_ params:Dict)throws->Data {
+    private func response(_ method:String,_ params:Dict)throws->Data {
+        guard process.isRunning else { throw Failure.offline }
         struct ResponseID:Decodable {let id:Int}
         serial+=1
         let timeout=DispatchWorkItem { [weak self] in if let p=self?.process,p.isRunning {p.terminate()} }
         DispatchQueue.global().asyncAfter(deadline:.now()+12,execute:timeout)
         defer {timeout.cancel()}
         try send(["id":serial,"method":method,"params":params])
+        var start = buffer.startIndex
         while true {
-            while !buffer.contains(10) {
-                let d=output.fileHandleForReading.availableData
-                guard !d.isEmpty,buffer.count<32000000 else {throw Failure.offline}
-                buffer.append(d)
+            guard let i = buffer[start...].firstIndex(of: 10) else {
+                let chunk = output.fileHandleForReading.availableData
+                guard !chunk.isEmpty, buffer.count < 32_000_000 else { throw Failure.offline }
+                start = buffer.endIndex
+                buffer.append(chunk)
+                continue
             }
-            let i=buffer.firstIndex(of:10)!
             let line=buffer.prefix(upTo:i);buffer.removeSubrange(...i)
+            start = buffer.startIndex
             guard (try? JSONDecoder().decode(ResponseID.self,from:line))?.id == serial else {continue}
             return line
         }
     }
-    func request(_ method:String,_ params:Dict)throws->Dict {
+    private func request(_ method:String,_ params:Dict)throws->Dict {
         let line=try response(method,params)
         guard let o=try JSONSerialization.jsonObject(with:line) as? Dict,
               let result=o["result"] as? Dict else {throw Failure.unsupported}
         return result
     }
 
-    private var questionCursors = [String:QuestionCursor]()
-    private func questionPage(_ id:String, _ cursor:QuestionCursor) throws -> QuestionPage {
-        struct Reply:Decodable {let result:QuestionPage?}
-        var params:Dict = ["threadId":id,"turnId":cursor.turn,"limit":24,
-                           "sortDirection":cursor.lastID == nil ? "desc":"asc","deferOutput":Dict()]
-        if let last=cursor.lastID {params["cursor"]=["type":"item","itemId":last]}
-        let line=try response("thread/items/list",params)
-        guard let page=try JSONDecoder().decode(Reply.self,from:line).result else {throw Failure.unsupported}
-        return page
+    private struct Reply<T: Decodable>: Decodable {
+        struct Error: Decodable { let code: Int }
+        let result: T?
+        let error: Error?
     }
-    // Only poll known local chats. Start at the newest items, then ask for
-    // changes after the last item. Cursors never go into the saved task file.
-    func pendingQuestions(_ turns:[String:String]) -> [String:String] {
-        questionCursors=questionCursors.filter {turns[$0.key] == $0.value.turn}
-        for (id,turn) in turns where cache[id] != nil && process.isRunning {
-            var cursor=questionCursors[id] ?? QuestionCursor(turn:turn)
-            do {
-                cursor.apply(try questionPage(id,cursor))
-                questionCursors[id]=cursor
-            } catch Failure.unsupported {
-                // An anchor can disappear when a turn is rewritten.
-                questionCursors[id]=nil
-            } catch {continue}
-        }
-        return questionCursors.compactMapValues {$0.waiting ? $0.turn : nil}
+    func read<T: Decodable>(_ method: String, _ params: Dict) throws -> T {
+        let reply = try JSONDecoder().decode(Reply<T>.self, from: response(method, params))
+        if reply.error?.code == -32601 { throw Failure.methodUnavailable }
+        guard let result = reply.result else { throw Failure.unsupported }
+        return result
     }
-    var cache=[String:Entry]()
-    var cachedTrust = -1
+
+    // Only threads returned by this account's history, never the persisted board.
+    // Keep the metadata needed by the cards and discard the raw rows immediately.
+    private var cache = [String: (entry: Entry, file: URL?, forked: Bool)]()
+    var sessionFiles: [String: URL] { cache.compactMapValues(\.file) }
+    var recent: ArraySlice<(entry: Entry, file: URL?, forked: Bool)> {
+        cache.values.sorted { $0.entry.recency > $1.entry.recency }.prefix(30)
+    }
     var messageCache = [String:DailyMessages]()
-    func threads(_ limit:Int,ids:[String])throws->[Dict] {
+    private func threads(_ limit:Int,ids:[String])throws->[Dict] {
         var options:Dict=["currentAccountOnly":true,"useStateDbOnly":true,"limit":limit,"sortKey":"recency_at","archived":false,"sourceKinds":["vscode","appServer","cli"]]
         if !ids.isEmpty {options["includedThreadIds"]=ids;options["limit"]=ids.count}
         let r=try request("thread/list",options)
@@ -200,10 +167,12 @@ final class Feed {
         }
         return times
     }
-    func load(_ limit:Int, _ force:Bool, ids:[String]=[])throws->([Entry],Int) {
+    func load(_ limit: Int, ids: [String] = [], saved: [String:Entry] = [:]) throws -> [Entry] {
         if !process.isRunning {try start()}
         let rows=try threads(limit,ids:ids)
         var entries=[Entry]()
+        if ids.isEmpty { cache.removeAll(keepingCapacity: true) }
+        else { for id in ids { cache[id] = nil } }
         for row in rows {
             guard let id=row["id"] as? String,UUID(uuidString:id) != nil,let path=row["cwd"] as? String,let stamp=row["updatedAt"] as? Double else {continue}
             let title=(row["name"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -211,7 +180,7 @@ final class Feed {
             var e=Entry(id:id,title:short.isEmpty ? "Chat · "+id.suffix(6) : short,path:path,updated:stamp)
             // Recency includes follow-up messages sent during the same turn.
             e.lastPromptAt=row["recencyAt"] as? Double
-            if let old=cache[id],old.updated==stamp,!force,old.status(true,Date().timeIntervalSince1970) == .finished {
+            if let old = saved[id], old.canReuseTurn(updated: stamp, recency: e.lastPromptAt) {
                 e.activity=old.activity
                 e.lastPromptAt=e.lastPromptAt ?? old.lastPromptAt
             } else {
@@ -227,21 +196,24 @@ final class Feed {
                     }
                 } catch Failure.unsupported {}
             }
-            cache[id]=e;entries.append(e)
+            let file = (row["path"] as? String).map { URL(fileURLWithPath: $0) }
+            cache[id] = (e, file, row["forkedFromId"] is String)
+            entries.append(e)
         }
-        if !force && cachedTrust==5 {return (entries,cachedTrust)}
-        var trusted = -1
-        if let result=try? request("hooks/list",["cwds":[]]),let d=result["data"] as? [Dict],let hooks=d.first?["hooks"] as? [Dict] {
-            trusted=hooks.filter{($0["command"] as? String)?.contains("Agent Desk.app/Contents/MacOS/Observe") == true && $0["trustStatus"] as? String == "trusted" && $0["enabled"] as? Bool == true}.count
-        }
-        cachedTrust=trusted;return (entries,trusted)
+        return entries
+    }
+
+    func trustedHooks() -> Int {
+        guard let result = try? request("hooks/list", ["cwds": []]), let rows = result["data"] as? [Dict],
+              let hooks = rows.first?["hooks"] as? [Dict] else { return -1 }
+        return hooks.filter {
+            ($0["command"] as? String)?.contains("Agent Desk.app/Contents/MacOS/Observe") == true
+                && $0["trustStatus"] as? String == "trusted" && $0["enabled"] as? Bool == true
+        }.count
     }
 }
 
-
-
-struct UsageWindow:Identifiable {
-    var id:String
+struct UsageWindow: Equatable {
     var remaining:Int
     var reset:Date?
     var minutes:Int?
@@ -270,25 +242,20 @@ struct UsageWindow:Identifiable {
         guard let time = timeUntilReset(at: date) else { return "Refreshing usage…" }
         return "\(remaining)% remaining, resets in \(time)"
     }
-    static func parse(_ response:Dict)->[UsageWindow]{
-        guard let limits=(response["rateLimitsByLimitId"] as? [String:Dict])?["codex"] ?? response["rateLimits"] as? Dict else{return []}
-        return ["primary","secondary"].compactMap{key -> UsageWindow? in
-            guard let w=limits[key] as? Dict,let used=w["usedPercent"] as? Int else{return nil}
-            let name:String
-            switch w["windowDurationMins"] as? Int {
-            case 10080:name="Weekly"
-            case 1440:name="Daily"
-            case let n? where n>0:name=n%60==0 ? "\(n/60) hours":"\(n) min"
-            default:name=key.capitalized
-            }
-            return UsageWindow(id:name,remaining:max(0,min(100,100-used)),reset:(w["resetsAt"] as? Double).map(Date.init(timeIntervalSince1970:)),minutes:w["windowDurationMins"] as? Int)
+    static func parse(_ response: Dict) -> UsageWindow? {
+        let limits = (response["rateLimitsByLimitId"] as? [String:Dict])?["codex"] ?? response["rateLimits"] as? Dict
+        let windows = ["primary", "secondary"].compactMap { key -> UsageWindow? in
+            guard let w = limits?[key] as? Dict, let used = w["usedPercent"] as? Int else { return nil }
+            return UsageWindow(remaining: max(0, min(100, 100 - used)),
+                               reset: (w["resetsAt"] as? Double).map(Date.init(timeIntervalSince1970:)),
+                               minutes: w["windowDurationMins"] as? Int)
         }
+        return windows.first { $0.minutes == 10080 } ?? windows.first
     }
 }
 extension Feed {
-    func readUsage()throws->([UsageWindow],Bool?) {
-        if !process.isRunning {try start()}
-        let r=try request("account/rateLimits/read",[:])
-        return (UsageWindow.parse(r),r["ordinaryUsageAllowed"] as? Bool)
+    func readUsage() throws -> (UsageWindow?, Bool?) {
+        let r = try request("account/rateLimits/read", [:])
+        return (UsageWindow.parse(r), r["ordinaryUsageAllowed"] as? Bool)
     }
 }

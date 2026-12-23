@@ -1,11 +1,10 @@
 import SwiftUI
 
 private struct MenuBlocks: View {
-    @ObservedObject var d: Desk
+    let d: Desk
     let blocks: [TaskBlock]
     @Binding var flipped: Set<String>
     let close: () -> Void
-    @State private var hover: String?
 
     func expanded(_ id: String) -> Bool { d.data.expand != flipped.contains(id) }
 
@@ -28,7 +27,7 @@ private struct MenuBlocks: View {
                 }
                 if b.group == nil || expanded(b.id) {
                     ForEach(b.items) { e in
-                        Button {
+                        ChatRowButton(d: d, entry: e, archived: b.archived, compact: true) {
                             close()
                             d.open(e)
                         } label: {
@@ -40,12 +39,8 @@ private struct MenuBlocks: View {
                                 Badge(phase: d.phase(e), check: d.checkmark(e))
                             }.padding(.leading, b.group == nil ? 10 : 26).padding(.trailing, 7).frame(height: 26)
                                 .contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                            .modifier(ChatRowHighlight(current: d.isCurrent(e), hovered: hover == e.id, compact: true))
-                            .onHover { hover = $0 ? e.id : nil }
-                            .help([d.title(e), d.project(e)].compactMap { $0 }.joined(separator: " · "))
-                            .onDrag { TaskDrop.provider([e.id], archived: b.archived, desk: d) }
-                            .contextMenu { Actions(d: d, e: e, archived: b.archived, compact: true) }
+                        }
+                        .help([d.title(e), d.project(e)].compactMap { $0 }.joined(separator: " · "))
                     }
                 }
                 if b.id != blocks.last?.id { Divider().frame(height: 7) }
@@ -56,7 +51,7 @@ private struct MenuBlocks: View {
 
 struct MenuBarView: View {
     @State private var showOlder = false
-    @ObservedObject var d: Desk
+    let d: Desk
     @State var flipped = Set<String>()
     let resize: (CGFloat) -> Void
     let close: () -> Void
@@ -64,8 +59,9 @@ struct MenuBarView: View {
     func expanded(_ id: String) -> Bool { d.data.expand != flipped.contains(id) }
 
     var body: some View {
-        let blocks = d.blocks(menu: true)
+        let blocks = d.menuVisible ? d.blocks(menu: true) : []
         let current = blocks.filter { !$0.archived }
+        let turns = d.activeTurns(in: current, menu: true)
         let older = blocks.filter(\.archived)
         let olderCount = older.reduce(0) { $0 + $1.items.count }
         let canRestore =
@@ -109,6 +105,9 @@ struct MenuBarView: View {
         }.padding(8).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
             .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.13)))
-            .onChange(of: ideal, initial: true) { DispatchQueue.main.async { resize(ideal) } }
+            .task(id: turns) { await d.watchRequests(turns) }
+            .onChange(of: d.menuVisible ? ideal : nil, initial: true) {
+                if d.menuVisible { DispatchQueue.main.async { resize(ideal) } }
+            }
     }
 }

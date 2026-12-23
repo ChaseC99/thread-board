@@ -52,26 +52,38 @@ struct Badge: View {
 }
 
 struct Actions: View {
-    @ObservedObject var d: Desk
+    let d: Desk
     let e: Entry
     let archived: Bool
     var compact = false
 
     var body: some View {
-        if archived {
-            Button("Restore", systemImage: "arrow.uturn.backward") { d.restore([e.id]) }
+        let multiple = !compact && d.selection.count > 1 && d.selection.contains(e.id)
+        let ids = multiple ? d.selection : [e.id]
+        if multiple {
+            Button("Group Selection…") { d.group(ids) }
         } else {
-            Button("Archive", systemImage: "archivebox") { d.archive([e.id]) }
+            if archived {
+                Button("Restore", systemImage: "arrow.uturn.backward") { d.restore(ids) }
+            } else {
+                Button("Archive", systemImage: "archivebox") { d.archive(ids) }
+            }
+            Button("Open in Codex", systemImage: "arrow.up.right") { d.open(e) }
+            Button("Copy Chat Link", systemImage: "link") { d.copy(e) }
         }
-        Button("Open in Codex", systemImage: "arrow.up.right") { d.open(e) }
-        Button("Copy Chat Link", systemImage: "link") { d.copy(e) }
         if !compact {
-            Divider()
-            Button("Rename Locally…") { d.alias(e) }
-            Menu("Move to") {
-                Button("Ungrouped") { d.move([e.id], nil) }
-                ForEach(d.data.groups) { g in Button(g.name) { d.move([e.id], g.id) } }
-                Button("New Group…") { d.group([e.id]) }
+            if !multiple {
+                Divider()
+                Button("Rename Locally…") { d.alias(e) }
+            }
+            Menu(multiple ? "Move Selected To" : "Move to") {
+                Button("Ungrouped") { d.data.move(ids, to: nil) }
+                ForEach(d.data.groups) { g in Button(g.name) { d.data.move(ids, to: g.id) } }
+                if !multiple { Button("New Group…") { d.group(ids) } }
+            }
+            if multiple {
+                if archived { Button("Restore Selected") { d.restore(ids) } }
+                else { Button("Archive Selected") { d.archive(d.archivableSelection) } }
             }
         }
     }
@@ -204,19 +216,20 @@ struct ChatTitle: View {
 
 struct ChatRowHighlight: ViewModifier {
     let current: Bool
-    let hovered: Bool
+    @State private var hovered = false
     var selected = false
     var compact = false
 
     private var fill: Color {
         if selected { return .accentColor.opacity(0.21) }
-        if current { return .primary.opacity(hovered ? 0.12 : 0.08) }
+        if current { return .primary.opacity(hovered ? 0.17 : 0.13) }
         guard hovered else { return .clear }
         return compact ? .accentColor.opacity(0.14) : .primary.opacity(0.05)
     }
 
     func body(content: Content) -> some View {
         content
+            .onHover { hovered = $0 }
             .background(fill, in: RoundedRectangle(cornerRadius: compact ? 7 : 8))
             .accessibilityValue(current ? Text("Current chat") : Text(""))
     }

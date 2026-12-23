@@ -1,7 +1,7 @@
 import SwiftUI
 import UserNotifications
 
-final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate,UNUserNotificationCenterDelegate,NSMenuItemValidation {
+@MainActor final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate,UNUserNotificationCenterDelegate,NSMenuItemValidation {
     let d=Desk()
     var window:NSWindow!
     var item:NSStatusItem?
@@ -33,12 +33,20 @@ final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate,UNUserNotif
         window.setFrameAutosaveName("AgentDeskMain");if let screen=NSScreen.main,!screen.visibleFrame.contains(window.frame){window.center()};window.isReleasedWhenClosed=false
         d.settingsChanged={ [weak self] in self?.configure() }
         d.openWindow={ [weak self] in self?.show() }
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appChanged), name: name, object: nil)
+        }
         configure();d.start()
         if CommandLine.arguments.contains("--narrow"){window.setContentSize(.init(width:310,height:590));window.center()}
         if CommandLine.arguments.contains("--menu") { DispatchQueue.main.asyncAfter(deadline:.now()+3){self.toggle()} }
         if CommandLine.arguments.contains("--show") || !UserDefaults.standard.bool(forKey:"opened") {
             show();UserDefaults.standard.set(true,forKey:"opened")
         }
+    }
+    @objc func appChanged(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.bundleIdentifier == "com.openai.codex" else { return }
+        d.codexRunning = notification.name == NSWorkspace.didLaunchApplicationNotification
     }
     @objc func group(){d.group(d.selection)}
     private var archiveSelection:Set<String> {
@@ -66,22 +74,26 @@ final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate,UNUserNotif
     }
     @objc func toggle(){
         if pop.isVisible {pop.dismiss()}
-        else if let b=item?.button {if d.last.map({Date().timeIntervalSince($0)>60}) ?? true {d.refresh()};pop.present(b)}
+        else if let b=item?.button {pop.present(b)}
     }
-    func show(){pop.dismiss();NSApp.activate(ignoringOtherApps:true);window.makeKeyAndOrderFront(nil);d.boardVisible=true}
-    func windowWillClose(_ notification: Notification) { d.boardVisible = false }
-    func windowDidMiniaturize(_ notification: Notification) { d.boardVisible = false }
-    func windowDidDeminiaturize(_ notification: Notification) { d.boardVisible = true }
-    func applicationDidBecomeActive(_ notification:Notification){d.tick()}
+    func show(){pop.dismiss();NSApp.activate(ignoringOtherApps:true);window.makeKeyAndOrderFront(nil)}
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        d.boardVisible = window.occlusionState.contains(.visible)
+        if d.boardVisible { d.refreshIfNeeded() }
+    }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {show();return true}
-    func applicationWillTerminate(_ notification:Notification){d.pulse?.invalidate();d.timer?.invalidate();d.feed.close()}
-    func userNotificationCenter(_ center:UNUserNotificationCenter,willPresent notification:UNNotification,withCompletionHandler completionHandler:@escaping (UNNotificationPresentationOptions)->Void){completionHandler([.banner])}
-    func userNotificationCenter(_ center:UNUserNotificationCenter,didReceive response:UNNotificationResponse,withCompletionHandler completionHandler:@escaping ()->Void){
-        DispatchQueue.main.async{if let e=self.d.data.tasks[response.notification.request.identifier]{self.d.open(e)};completionHandler()}
+    func applicationWillTerminate(_ notification:Notification){d.feed.close()}
+    nonisolated func userNotificationCenter(_ center:UNUserNotificationCenter,willPresent notification:UNNotification,withCompletionHandler completionHandler:@escaping (UNNotificationPresentationOptions)->Void){completionHandler([.banner])}
+    nonisolated func userNotificationCenter(_ center:UNUserNotificationCenter,didReceive response:UNNotificationResponse,withCompletionHandler completionHandler:@escaping ()->Void){
+        let id = response.notification.request.identifier
+        DispatchQueue.main.async {
+            if let entry = self.d.data.tasks[id] { self.d.open(entry) }
+            completionHandler()
+        }
     }
 }
 signal(SIGPIPE,SIG_IGN)
 let app=NSApplication.shared
-let delegate=Delegate()
+let delegate = MainActor.assumeIsolated { Delegate() }
 app.delegate=delegate
 app.run()

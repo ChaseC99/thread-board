@@ -2,13 +2,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct MainView: View {
-    @ObservedObject var d: Desk
+    let d: Desk
     @State private var flip = Set<String>()
-    @State private var hover: String?
     @State private var anchor: String?
     @State private var showOlder = false
     @State private var atBottom = true
     @State private var carousel = Carousel()
+
+    private func resetSelection() { d.selection = []; anchor = nil }
 
     func expanded(_ id: String) -> Bool { d.data.expand != flip.contains(id) }
 
@@ -29,7 +30,7 @@ struct MainView: View {
             .onDrop(
                 of: active ? [UTType.plainText] : [],
                 delegate: TaskDrop { ids in
-                    if key == "done" { d.archive(ids) } else { d.move(ids, key == "loose" ? nil : key) }
+                    if key == "done" { d.archive(ids) } else { d.data.move(ids, to: key == "loose" ? nil : key) }
                 })
     }
 
@@ -40,8 +41,7 @@ struct MainView: View {
             }
         }
         Button("Ungroup Tasks and Remove Group") {
-            d.move(Set(d.data.membership.filter { $0.value == g.id }.keys), nil)
-            d.data.groups.removeAll { $0.id == g.id }
+            d.data.removeGroup(g.id)
             d.selected = "all"
         }
     }
@@ -91,51 +91,25 @@ struct MainView: View {
         }
     }
 
-    @ViewBuilder func actions(_ e: Entry, archived: Bool) -> some View {
-        if d.selection.count > 1 && d.selection.contains(e.id) {
-            Button("Group Selection…") { d.group(d.selection) }
-            Menu("Move Selected To") {
-                Button("Ungrouped") { d.move(d.selection, nil) }
-                ForEach(d.data.groups) { g in Button(g.name) { d.move(d.selection, g.id) } }
-            }
-            if archived {
-                Button("Restore Selected") { d.restore(d.selection) }
-            } else {
-                Button("Archive Selected") { d.archive(d.archivableSelection) }
-            }
-        } else {
-            Actions(d: d, e: e, archived: archived)
-        }
-    }
-
     func row(_ e: Entry, _ small: Bool, _ b: TaskBlock) -> some View {
         let phase = d.phase(e)
-        return HStack(spacing: 0) {
-            Button {
-                activate(e, small: small)
-            } label: {
-                HStack(spacing: small ? 7 : 11) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ChatTitle(title: d.title(e), archived: b.archived)
-                        if let project = d.project(e) {
-                            Text(project).font(small ? .caption : .callout).foregroundStyle(.secondary).lineLimit(1)
-                        }
+        return ChatRowButton(d: d, entry: e, archived: b.archived) {
+            activate(e, small: small)
+        } label: {
+            HStack(spacing: small ? 7 : 11) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ChatTitle(title: d.title(e), archived: b.archived)
+                    if let project = d.project(e) {
+                        Text(project).font(small ? .caption : .callout).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Spacer(minLength: 2)
-                    if !small { Text(phase.label).foregroundStyle(.secondary).font(.callout).lineLimit(1).fixedSize() }
-                    Badge(phase: phase, check: d.checkmark(e)).padding(.trailing, 10)
-                }.padding(.leading, (b.group != nil ? 16 : 0) + (small ? 6 : 10)).padding(.vertical, small ? 6 : 9)
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-                .modifier(
-                    ChatRowHighlight(
-                        current: d.isCurrent(e), hovered: hover == e.id, selected: d.selection.contains(e.id))
-                )
-                .help(d.title(e) + " · " + phase.label + "\n" + e.path + "\nClick to open · ⌘-click to select")
+                }
+                Spacer(minLength: 2)
+                if !small { Text(phase.label).foregroundStyle(.secondary).font(.callout).lineLimit(1).fixedSize() }
+                Badge(phase: phase, check: d.checkmark(e)).padding(.trailing, 10)
+            }.padding(.leading, (b.group != nil ? 16 : 0) + (small ? 6 : 10)).padding(.vertical, small ? 6 : 9)
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
-        .onHover { if $0 { hover = e.id } else if hover == e.id { hover = nil } }
-        .contentShape(Rectangle()).contextMenu { actions(e, archived: b.archived) }
-        .onDrag { TaskDrop.provider(d.selection.contains(e.id) ? d.selection : [e.id], archived: b.archived, desk: d) }
+        .help(d.title(e) + " · " + phase.label + "\n" + e.path + "\nClick to open · ⌘-click to select")
     }
 
     func groupCard(_ b: TaskBlock, _ g: Folder, _ small: Bool) -> some View {
@@ -164,7 +138,7 @@ struct MainView: View {
         }.background(Color.primary.opacity(0.018)).clipShape(RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.10)))
             .padding(.vertical, 5).onDrop(
-                of: b.archived ? [] : [TaskDrop.current], delegate: TaskDrop { d.move($0, g.id) })
+                of: b.archived ? [] : [TaskDrop.current], delegate: TaskDrop { d.data.move($0, to: g.id) })
     }
 
     @ViewBuilder func taskBlock(_ b: TaskBlock, _ small: Bool) -> some View {
@@ -174,6 +148,7 @@ struct MainView: View {
     func tasks(_ small: Bool) -> some View {
         let blocks = d.blocks(newestLast: small)
         let current = d.selected == "done" ? blocks : blocks.filter { !$0.archived }
+        let turns = d.activeTurns(in: current)
         let aged = blocks.filter(\.archived)
         let olderCount = aged.reduce(0) { $0 + $1.items.count }
         let canRestore =
@@ -254,6 +229,7 @@ struct MainView: View {
                 if small { NewGroupButton(d: d).foregroundStyle(.primary) } else { UsageButton(d: d) }
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 11).padding(.vertical, 5).zIndex(1)
         }
+        .task(id: turns) { await d.watchRequests(turns) }
     }
 
     var body: some View {
@@ -283,19 +259,14 @@ struct MainView: View {
             }
         }.frame(minWidth: 280, minHeight: 320)
             .onChange(of: d.selected) {
-                d.selection = []
-                anchor = nil
+                resetSelection()
                 d.query = ""
                 showOlder = false
             }
             .onChange(of: d.query) {
-                d.selection = []
-                anchor = nil
+                resetSelection()
                 showOlder = !d.query.isEmpty
             }
-            .onChange(of: showOlder) {
-                d.selection = []
-                anchor = nil
-            }
+            .onChange(of: showOlder) { resetSelection() }
     }
 }

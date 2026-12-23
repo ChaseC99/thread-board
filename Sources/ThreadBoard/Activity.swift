@@ -18,6 +18,15 @@ enum ActivityPage: Int, CaseIterable, Identifiable {
 }
 
 struct Carousel {
+    enum Request: Equatable {
+        case offline
+        case daily(Date, Date?, Set<String>, [String: String])
+        case weekly(Date?, Int, Int)
+        case tokens(Int, Int)
+    }
+    // Keep expensive reads across resizes, hidden windows and page changes.
+    var weekly: (request: Request, history: WeeklyHistory)?
+    var tokens: (request: Request, data: TokenActivity?)?
     private(set) var page = ActivityPage.today
     private(set) var deadline = Date.now.addingTimeInterval(3600)
     private(set) var pausedAt: Date?
@@ -131,14 +140,11 @@ extension Feed {
     func readToday(at now: Date, hidden: Set<String>, aliases: [String: String]) throws -> DailyActivity {
         let day = Calendar.current.startOfDay(for: now)
         var activity = DailyActivity(midnight: day)
-        let rows = try threads(30, ids: [])
-        let ids = Set(rows.compactMap { $0["id"] as? String })
+        let rows = recent
+        let ids = Set(rows.map(\.entry.id))
         messageCache = messageCache.filter { ids.contains($0.key) && $0.value.midnight == day }
-        for row in rows {
-            guard let id = row["id"] as? String, let path = row["cwd"] as? String,
-                  let recency = row["recencyAt"] as? Double ?? row["updatedAt"] as? Double,
-                  recency >= day.timeIntervalSince1970 else { continue }
-            let project = Entry(id: id, title: "", path: path, updated: recency).project
+        for (entry, _, _) in rows where entry.recency >= day.timeIntervalSince1970 {
+            let id = entry.id, recency = entry.recency, project = entry.project
             if let project, hidden.contains(project) { continue }
             let name = project.map { aliases[$0] ?? $0 } ?? "No project"
             if let saved = messageCache[id], saved.recency == recency {
@@ -150,12 +156,10 @@ extension Feed {
             var params: Dict = ["threadId": id, "sortDirection": "desc", "itemsView": "summary", "limit": 12]
             // Bound each read so a very long chat cannot monopolize the feed.
             for page in 0..<5 {
-                struct Reply: Decodable { let result: MessagePage? }
-                let data = try response("thread/turns/list", params)
-                guard let result = try? JSONDecoder().decode(Reply.self, from: data).result else {
-                    chat.partial = true
-                    break
-                }
+                let result: MessagePage
+                do { result = try read("thread/turns/list", params) }
+                catch Failure.methodUnavailable { throw Failure.methodUnavailable }
+                catch { chat.partial = true; break }
                 guard let cursor = chat.consume(result, through: now) else { break }
                 params["cursor"] = cursor
                 if page == 4 { chat.partial = true }
@@ -169,20 +173,9 @@ extension Feed {
         return activity
     }
 
-    func readTokens() throws -> TokenActivity {
-        struct Reply: Decodable { let result: TokenActivity? }
-        let line = try response("account/usage/read", [:])
-        guard let usage = try JSONDecoder().decode(Reply.self, from: line).result else { throw Failure.unsupported }
-        return usage
-    }
-
-    func weeklyFiles(reset: Date) throws -> [URL] {
+    func weeklyFiles(reset: Date) -> [URL] {
         let start = reset.timeIntervalSince1970 - WeeklyHistory.interval
-        return try threads(30, ids: []).compactMap { row in
-            guard let path = row["path"] as? String, row["forkedFromId"] as? String == nil,
-                  (row["updatedAt"] as? Double ?? 0) >= start else { return nil }
-            return URL(fileURLWithPath: path)
-        }
+        return recent.compactMap { !$0.forked && $0.entry.updated >= start ? $0.file : nil }
     }
 }
 
@@ -279,20 +272,12 @@ struct WeeklyHistory {
     // Only the tails of known local Codex files. The log format is optional.
     static func read(files: [URL], reset: Date, through now: Date) -> WeeklyHistory {
         var history = WeeklyHistory(reset: reset)
-        let root = home.appendingPathComponent(".codex/sessions").resolvingSymlinksInPath().path + "/"
-        let limit = 4 * 1024 * 1024
         for file in files.prefix(30) {
             if Task.isCancelled { break }
-            let url = file.resolvingSymlinksInPath()
-            guard url.path.hasPrefix(root), url.pathExtension == "jsonl",
-                  (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                  let handle = try? FileHandle(forReadingFrom: url) else { continue }
+            guard let handle = SessionLog.open(file) else { continue }
             defer { try? handle.close() }
-            do {
-                let length = try handle.seekToEnd()
-                try handle.seek(toOffset: length > limit ? length - UInt64(limit) : 0)
-                if let data = try handle.read(upToCount: limit) { history.consume(data, through: now) }
-            } catch { continue }
+            var offset: UInt64 = 0
+            if let data = try? SessionLog.read(handle, offset: &offset) { history.consume(data, through: now) }
         }
         return history
     }

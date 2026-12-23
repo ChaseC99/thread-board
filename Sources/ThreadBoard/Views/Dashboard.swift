@@ -16,9 +16,11 @@ struct BoardExtras: View {
                 ? min(height - half - 8, max(cardY + 125 + half, min(500, height * 0.75)))
                 : height / 2
             if showActivity {
-                ActivityCarousel(d: d, carousel: $carousel)
-                    .frame(width: width - 8, height: 222)
-                    .position(x: geo.size.width / 2, y: cardY)
+                TimelineView(.everyMinute) { context in
+                    ActivityCarousel(d: d, carousel: $carousel, now: context.date)
+                }
+                .frame(width: width - 8, height: 222)
+                .position(x: geo.size.width / 2, y: cardY)
             }
             if height >= 60 {
                 GlobalShortcuts(compact: compact)
@@ -141,41 +143,34 @@ private struct GlobalShortcuts: View {
 }
 
 private struct ActivityCarousel: View {
-    @ObservedObject var d: Desk
+    let d: Desk
     @Binding var carousel: Carousel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var now = Date.now
+    let now: Date
     @State private var daily: DailyActivity?
-    @State private var tokens: TokenActivity?
-    @State private var history: WeeklyHistory?
     @State private var loading = false
 
     // Switching between the first two pages reuses one read. The other
     // sources are consulted only when their card is actually on screen.
-    private struct Request: Equatable {
-        let source: ActivityPage
-        let online: Bool
-        let refreshed: Date?
-        let submission: Double?
-        let hidden: Set<String>
-        let aliases: [String: String]
-        let reset: Date?
-        let interval: Int
-        let refreshID: Int
+    private var week: UsageWindow? {
+        guard let window = d.usage, window.minutes == 10080, (window.reset ?? .distantFuture) > now else { return nil }
+        return window
+    }
+
+    private var request: Carousel.Request {
+        guard d.online else { return .offline }
+        let interval = Int(now.timeIntervalSince1970 / 900)
+        switch carousel.page {
+        case .today, .projects: return .daily(Calendar.current.startOfDay(for: now), d.last, d.data.hidden, d.data.projects)
+        case .weekly: return .weekly(week?.reset, interval, d.manualRevision)
+        case .tokens: return .tokens(interval, d.manualRevision)
+        }
     }
 
     var body: some View {
         let page = carousel.page
-        let messages = page == .today || page == .projects
-        let week = d.usage.first { $0.minutes == 10080 && ($0.reset ?? .distantFuture) > now }
-        let request = Request(source: messages ? .today : page, online: d.online,
-                              refreshed: messages ? d.last : nil,
-                              submission: messages ? d.data.tasks.values.compactMap(\.lastPromptAt).max() : nil,
-                              hidden: messages ? d.data.hidden : [], aliases: messages ? d.data.projects : [:],
-                              reset: page == .weekly ? week?.reset : nil,
-                              interval: messages ? Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970)
-                                                 : Int(now.timeIntervalSince1970 / 900),
-                              refreshID: d.feedback)
+        let request = request
+        let history = carousel.weekly?.history
         let hovering = carousel.pausedAt != nil
         let deadline = hovering ? nil : carousel.deadline
         VStack(spacing: 8) {
@@ -194,8 +189,8 @@ private struct ActivityCarousel: View {
                         CardStatus(page: page, loading: d.usageBusy)
                     }
                 case .tokens:
-                    if let tokens, tokens.dailyUsageBuckets != nil {
-                        TokenCard(usage: tokens, now: now)
+                    if let tokens = carousel.tokens?.data, tokens.dailyUsageBuckets != nil {
+                        TokenCard(usage: tokens, days: tokens.heatmap(through: now))
                     } else {
                         CardStatus(page: page, loading: loading)
                     }
@@ -218,41 +213,31 @@ private struct ActivityCarousel: View {
             guard !Task.isCancelled, carousel.pausedAt == nil, deadline == carousel.deadline else { return }
             carousel.select(page.shifted(1))
         }
-        .task(id: page) {
-            while !Task.isCancelled {
-                now = .now
-                if page == .weekly { d.checkUsage() }
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
         .task(id: request) { await load(request) }
     }
 
-    private func load(_ request: Request) async {
-        guard request.online else {
-            daily = nil
-            tokens = nil
-            history = nil
-            loading = false
-            return
-        }
+    private func load(_ request: Carousel.Request) async {
         loading = true
         defer { if !Task.isCancelled { loading = false } }
-        switch request.source {
-        case .today, .projects:
-            let data = await d.readActivity {
-                try $0.readToday(at: .now, hidden: request.hidden, aliases: request.aliases)
-            }
+        switch request {
+        case .offline:
+            daily = nil
+            carousel.tokens = nil
+            carousel.weekly = nil
+        case let .daily(_, _, hidden, aliases):
+            let data = await d.withFeed { try $0.readToday(at: .now, hidden: hidden, aliases: aliases) }
             if !Task.isCancelled { daily = data }
         case .tokens:
-            let data = await d.readActivity { try $0.readTokens() }
-            if !Task.isCancelled { tokens = data }
-        case .weekly:
-            guard let reset = request.reset,
-                  let files = await d.readActivity({ try $0.weeklyFiles(reset: reset) }) else { return }
+            guard request != carousel.tokens?.request else { return }
+            let data: TokenActivity? = await d.withFeed { try $0.read("account/usage/read", [:]) }
+            if !Task.isCancelled { carousel.tokens = (request, data) }
+        case let .weekly(reset, _, _):
+            guard request != carousel.weekly?.request else { return }
+            d.checkUsage()
+            guard let reset, let files = await d.withFeed({ $0.weeklyFiles(reset: reset) }) else { return }
             let scan = Task.detached(priority: .utility) { WeeklyHistory.read(files: files, reset: reset, through: .now) }
             let result = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
-            if !Task.isCancelled { history = result }
+            if !Task.isCancelled { carousel.weekly = (request, result) }
         }
     }
 }
@@ -328,10 +313,10 @@ private struct MessageCard: View {
 
     var body: some View {
         let detail = page == .today ? now.formatted(.dateTime.weekday().month().day()) : "Today"
-        let totals = activity.totals(through: now)
-        let count = totals.reduce(0, +)
         CardTitle(page: page, detail: activity.partial ? "Partial · " + detail : detail)
         if page == .today {
+            let totals = activity.totals(through: now)
+            let count = totals.reduce(0, +)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Metric(number: count.formatted(), caption: count == 1 ? "message sent" : "messages sent")
                 Spacer(minLength: 0)
@@ -339,7 +324,7 @@ private struct MessageCard: View {
             }.padding(.vertical, 14)
             MessageBins(counts: totals, color: scheme == .dark ? Ink.mint : .teal, rows: 5)
                 .frame(height: 57)
-        } else if count > 0 {
+        } else if activity.chats > 0 {
             ForEach(activity.lanes(through: now)) { lane in
                 let color = scheme == .dark ? Ink.lanes[lane.id] : [Color.teal, .purple, .orange, .blue][lane.id]
                 VStack(spacing: 4) {
@@ -356,7 +341,7 @@ private struct MessageCard: View {
             Text("No messages sent today").foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        if page == .today || count > 0 {
+        if page == .today || activity.chats > 0 {
             HStack {
                 Text(activity.midnight, format: .dateTime.hour())
                 Spacer()
@@ -477,12 +462,11 @@ private struct PlanGraph: View {
 
 private struct TokenCard: View {
     let usage: TokenActivity
-    let now: Date
+    let days: [TokenActivity.Day]
     @Environment(\.colorScheme) private var scheme
     @State private var hovered: Int?
 
     var body: some View {
-        let days = usage.heatmap(through: now)
         let tone = scheme == .dark ? Ink.mint : Color.teal
         CardTitle(page: .tokens, detail: "Last 17 weeks")
         HStack(alignment: .firstTextBaseline) {

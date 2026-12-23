@@ -20,6 +20,7 @@ The optional hooks report activity across local Codex sessions. They can receive
 
 - **Needs input** shows a blue raised hand when Codex posts a question card in an active thread. It stays up while work continues and clears on the next user message or when the turn ends. Ordinary questions in chat text do not trigger the hand.
 - **Review request** uses the same hand for possible approvals. Thread Board waits 12 seconds after a permission request and checks for newer activity before showing the hand or sending an approval alert. Slow automatic reviews can still appear here. The approval clears on new activity or five minutes after the request.
+- **Computer use** can ask for permission without firing the permission hook. While the board or menu is visible, a computer use call that stays open for 12 seconds also shows **Review request**. The hand clears when the call returns or the turn ends. A slow call can trigger the same badge. Only permission hooks send notifications.
 - A **green checkmark** marks an unopened reply. Open a chat from Thread Board to turn its checkmark gray. New replies in that chat also finish gray, even if a reply was already running when you opened it. Both colors expire one hour after completion.
 - A collapsed group keeps a green checkmark while any recent reply in it is unopened. Requests and running tasks take priority over checkmarks.
 
@@ -29,11 +30,15 @@ A subtle gray background highlights the last chat you opened through Thread Boar
 
 Thread Board reads local thread metadata through the installed Codex app server. It ignores message previews and never sends prompts or resumes threads. The usage ring shows remaining Codex usage. Hover for time remaining or click for the reset date.
 
-For active, unarchived threads in visible projects, Thread Board checks for structured question cards about every two seconds. It starts with the 24 most recent items in the current turn and requests new items after that. The local API can return message content. The decoder skips message text, question text, answers, and tool payloads. It keeps the position and pending status in memory only. Question detection requires item history support.
+Thread Board reads the recent list on launch and when you reopen the menu or board after a minute without a refresh. Press **⌘R** to refresh sooner. When both lists are closed, Thread Board still receives local hooks but defers history lookups until you reopen a list. If approval alerts are enabled, a permission request in a new chat can trigger one lookup for the title and project. Retries wait until a list opens.
+
+While Codex is running, Thread Board watches local session files for active, unarchived chats shown by the current search or group. The open menu covers all visible projects. Watching stops when both lists are out of view.
+
+For question cards and computer use, Thread Board reads up to the last 4 MiB of each watched file, then reads new records when macOS reports a write. It checks thread and turn IDs, message types, the presence of questions, and tool names, call IDs and timestamps. It skips message text, question text, answers, tool arguments and results. If the file is unavailable or the request is outside the initial read, the hand may be missing. There is no polling fallback.
 
 - **History unavailable** — Check that you're signed in and have local chats. Thread Board looks for the [Codex executable](../Sources/ThreadBoard/Feed.swift) bundled with ChatGPT or Codex in `/Applications`, then in `/opt/homebrew/bin` and `/usr/local/bin`. Press **⌘R** to retry.
 - **Missing threads** — Settings can import up to 100 recent chats for the current account. Hosted chats are excluded. Check **Older** for threads inactive for an hour. A group moves there when all its threads are inactive.
-- **Unknown status** — Open Codex and refresh. History checks pause after three minutes without hook activity. A running indicator expires after 15 minutes without fresh evidence.
+- **Unknown status** — Open Codex and refresh. A running indicator expires after 15 minutes without fresh evidence.
 
 Thread titles, project paths, groups, settings, event records, and the last turn marked opened per chat stay in `~/Library/Application Support/Agent Desk`. Switching accounts or archiving a thread in Codex does not clear saved rows. Project filters and display names apply to every checkout with the same folder name.
 
@@ -41,7 +46,7 @@ Thread Board treats chats whose working directory matches `~/Documents/Codex/YYY
 
 ### Activity cards
 
-The narrow board uses the space above **Older** while it is collapsed. The carousel and shortcuts disappear when you expand history. The cards keep their data and current selection in memory. They add no files or settings.
+The narrow board uses the space above **Older** while it is collapsed. The carousel and shortcuts disappear when you expand history. The cards share the board’s recent thread list and keep their data and current selection in memory. Weekly history and token totals refresh only while their card is visible, at 15-minute intervals or on **⌘R**.
 
 - **Today** counts user messages and distinct chats since local midnight in the 30 most recent local chats on the current account. **Messages by project** shows the same activity by project. Both respect hidden projects and display names. The board reads up to 60 turns per chat and skips message content. A partial label indicates an incomplete read.
 - **Weekly plan** uses the current Codex percentage and reset time. When available, the graph uses weekly readings with the same reset from the last 4 MiB of each of up to 30 recent local session files. Gaps mark periods without readings. If the local format changes or history is unavailable, the card still shows the current allowance.
@@ -66,7 +71,7 @@ Open [Package.swift](../Package.swift) in Xcode or run the following commands fr
 
 For local UI testing, run `bash build.sh && open "build/Thread Board.app"`. The bundle includes the menu bar icon, app metadata and hook helper. The [packaging script](../build.sh) signs copies of the executables so SwiftPM can reuse its build products.
 
-Use a Swift 6 toolchain for the [tests](../Tests/ThreadBoardTests/). To include the two integration tests that query local history and account usage, run `THREAD_BOARD_LIVE_TESTS=1 swift test` with a signed-in account and at least one local thread.
+Use a Swift 6 toolchain for the [tests](../Tests/ThreadBoardTests/). To include the integration test that queries local history, run `THREAD_BOARD_LIVE_TESTS=1 swift test` with a signed-in account and at least one local thread.
 
 With Node.js available, run `bash Scripts/test-observer.sh "build/Thread Board.app/Contents/MacOS/Observe"` to check six events using a disposable thread ID. Omit the path to test the installed compatibility link.
 

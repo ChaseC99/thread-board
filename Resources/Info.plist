@@ -11,4 +11,15 @@
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>UTExportedTypeDeclarations</key>
+<array>
+    <dict>
+        <key>UTTypeIdentifier</key><string>local.agentdesk.mac.current-threads</string>
+        <key>UTTypeConformsTo</key><array><string>public.utf8-plain-text</string></array>
+    </dict>
+    <dict>
+        <key>UTTypeIdentifier</key><string>local.agentdesk.mac.restorable-threads</string>
+        <key>UTTypeConformsTo</key><array><string>public.utf8-plain-text</string></array>
+    </dict>
+</array>
 </dict></plist>
