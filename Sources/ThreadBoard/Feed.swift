@@ -12,6 +12,15 @@ struct Activity:Codable,Equatable {
         event == "PermissionRequest" ? time + Self.approvalDelay : nil
     }
 }
+enum ChatApp: String {
+    case codex = "Codex"
+    case claude = "Claude"
+
+    var linkBase: URL {
+        URL(string: self == .claude ? "claude://claude.ai/epitaxy/" : "codex://threads/")!
+    }
+}
+
 struct Entry:Identifiable,Codable,Equatable {
     var id:String, title:String, path:String, updated:Double
     var activity:Activity?
@@ -31,6 +40,7 @@ struct Entry:Identifiable,Codable,Equatable {
     }
     private static let codexRoot = URL.documentsDirectory.appending(path:"Codex",directoryHint:.isDirectory).path + "/"
     var project:String? {
+        guard !isClaudeChat else { return nil }
         // Codex gives chats outside projects a dated working directory.
         if path.hasPrefix(Self.codexRoot),
            path.dropFirst(Self.codexRoot.count).wholeMatch(of: #/[0-9]{4}-[0-9]{2}-[0-9]{2}/[^/]+/?/#) != nil {
@@ -38,7 +48,18 @@ struct Entry:Identifiable,Codable,Equatable {
         }
         return URL(filePath:path,directoryHint:.isDirectory).lastPathComponent
     }
-    var url:URL { URL(string:"codex://threads/"+id)! }
+    // Keep the three ID spaces distinct even when the UUIDs coincide.
+    static let chatPrefix = "claude-chat-"
+    var isClaudeChat: Bool { id.hasPrefix(Self.chatPrefix) }
+    var isClaudeCode: Bool { id.hasPrefix("local_") }
+    var isClaude: Bool { isClaudeCode || isClaudeChat }
+    var app: ChatApp { isClaude ? .claude : .codex }
+    var url: URL {
+        if isClaudeChat {
+            return URL(string: "claude://claude.ai/chat/")!.appendingPathComponent(String(id.dropFirst(Self.chatPrefix.count)))
+        }
+        return app.linkBase.appendingPathComponent(id)
+    }
     func status(_ online:Bool, _ now:Double, pending:PendingRequests?=nil)->Phase {
         guard online, let a=activity else {return .unknown}
         switch a.event {
@@ -70,9 +91,9 @@ struct Entry:Identifiable,Codable,Equatable {
     }
 }
 enum Phase:Int {
-    case input,attention,running,finished,stopped,unknown
+    case input,attention,running,finished,stopped,unknown,untracked
     var isActive:Bool {self == .input || self == .attention || self == .running}
-    var label:String {["Needs input","Review request","Running","Finished","Stopped","Unknown"][rawValue]}
+    var label:String {["Needs input","Review request","Running","Finished","Stopped","Unknown",""][rawValue]}
 }
 
 enum Failure: Error { case offline, unsupported, methodUnavailable }

@@ -45,9 +45,10 @@ struct Badge: View {
                 }
             case .stopped: Image(systemName: "stop.circle").foregroundStyle(.secondary)
             case .unknown: Image(systemName: "questionmark.circle").foregroundStyle(.secondary)
+            case .untracked: EmptyView()
             }
         }.frame(width: 18, height: 18).accessibilityLabel(label).help(
-            phase == .attention ? "Open Codex to review a possible approval request." : label)
+            phase == .attention ? "Open the chat to review a possible approval request." : label)
     }
 }
 
@@ -68,7 +69,7 @@ struct Actions: View {
             } else {
                 Button("Archive", systemImage: "archivebox") { d.archive(ids) }
             }
-            Button("Open in Codex", systemImage: "arrow.up.right") { d.open(e) }
+            Button("Open in \(e.app.rawValue)", systemImage: "arrow.up.right") { d.open(e) }
             Button("Copy Chat Link", systemImage: "link") { d.copy(e) }
         }
         if !compact {
@@ -201,16 +202,40 @@ struct OlderSection<Content: View>: View {
     }
 }
 
-struct ChatTitle: View {
+struct ChatLabel: View {
+    enum Layout {
+        case board(project: String?, font: Font)
+        case menu(weight: Font.Weight)
+    }
+
     let title: String
+    let app: ChatApp
     let archived: Bool
-    var weight: Font.Weight = .medium
+    let layout: Layout
 
     var body: some View {
-        Text(title)
-            .font(.callout.weight(weight))
-            .foregroundStyle(Color.primary.opacity(archived ? 0.78 : 1))
-            .lineLimit(1)
+        let heading = Text(title).font(.callout)
+            .foregroundStyle(Color.primary.opacity(archived ? 0.78 : 1)).lineLimit(1)
+        let appName = Text(app.rawValue).fixedSize()
+        switch layout {
+        case .board(let project, let font):
+            VStack(alignment: .leading, spacing: 2) {
+                heading.fontWeight(.medium)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if let project, !project.isEmpty {
+                        Text(project).lineLimit(1)
+                        Text("·").accessibilityHidden(true)
+                    }
+                    appName
+                }
+                .font(font).foregroundStyle(.secondary)
+            }
+        case .menu(let weight):
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                heading.fontWeight(weight)
+                appName.font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
     }
 }
 

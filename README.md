@@ -1,6 +1,6 @@
 # Thread Board
 
-Track local Codex threads from the macOS menu bar. See what's running, what finished, and where an approval might be waiting. Click a thread to open it in Codex, or open the full board to search and group threads across projects.
+Track Codex, Claude Code, and recent Claude Desktop chats from the macOS menu bar. See what's running, what finished, and where an approval might be waiting in coding sessions. Click a thread to open it in its desktop app, or open the full board to search and group threads across projects.
 
 <p align="center">
   <img src="docs/screenshots/menu-bar.png" width="328" alt="Thread Board menu showing sample threads grouped under Offline maps and Trip sharing, with status icons and an Open Thread Board button">
@@ -23,7 +23,9 @@ The board opens on first launch. To reopen it, click the Thread Board icon (a ch
 
 ## Using the board
 
-Threads follow the last message you sent. The narrow board puts the newest thread at the bottom, just above the usage ring and **New Group**. Expand **Older** to see history above the recent threads. The wide board and menu bar show the newest thread first. A group takes the position of its most recently messaged thread. Replies and approval requests update the badges without changing the order.
+Claude Desktop's local Code sessions and [regular chats you messaged in the last hour](docs/guide.md#regular-claude-chats) appear automatically alongside Codex threads. Search for **Claude** or **Codex** to find chats by app. You can group chats across apps. [Claude Code status](docs/guide.md#claude-code-chats) works without installing hooks. Activity cards, approval notifications, and the project dock remain specific to Codex.
+
+Threads follow the last message you sent. Opening a Claude chat leaves its position and archive status unchanged. Regular Claude chats have no live status badge. The narrow board puts the newest thread at the bottom, just above the usage ring and **New Group**. Expand **Older** to see history above the recent threads. The wide board and menu bar show the newest thread first. A group takes the position of its newest thread. Replies and approval requests update the badges without changing the order.
 
 <p align="center">
   <img src="docs/screenshots/wide-board.png" width="592" alt="Wide board with expanded groups and sample threads marked Running, Review request, Finished, and Needs input">
@@ -38,11 +40,11 @@ The [project dock](docs/guide.md#project-dock) below the app shortcuts shows up 
 In **Settings → Projects**, click the pin beside a project to keep it at the front of the dock. Pinned projects appear in the order you pin them. The dock fills the remaining spaces with your most recently messaged projects, sorted alphabetically by display name. Click the project icon, name, or pencil to open the same editor.
 
 - In **Settings → General**, turn **Dark Mode** on or off for the board and menu bar panel. Choose **Use System** to return to the default macOS appearance.
-- Press **⌘F** to search or **⌘R** to refresh the 30 most recent local threads.
+- Press **⌘F** to search or **⌘R** to refresh recent Claude chats and the 30 most recent local coding sessions from each app.
 - **⌘-click** threads, then press **⌘G** to group them.
 - To archive locally, select one or more threads and press **⌘Delete** or drop them on **Older** or in the blank space on its side of the list. You can also drop them on **Archive** in the sidebar.
 - Drag a recently archived thread back into the recent list to undo the archive. The original one-hour inactivity timer keeps running.
-- **Older** and **Archive** show the same threads. Right-click one and choose **Restore**, or send a message in Codex to bring it back.
+- **Older** and **Archive** show the same threads. Right-click one and choose **Restore**, or send a message in its app to bring it back.
 
 History works without hooks. For live activity and approval alerts, follow the [optional hook setup](docs/guide.md#live-activity). The [guide](docs/guide.md) also covers privacy and troubleshooting.
 

@@ -32,15 +32,15 @@ private struct MenuBlocks: View {
                             d.open(e)
                         } label: {
                             HStack {
-                                ChatTitle(
-                                    title: d.title(e), archived: b.archived,
-                                    weight: b.group == nil ? .semibold : .regular)
+                                ChatLabel(
+                                    title: d.title(e), app: e.app, archived: b.archived,
+                                    layout: .menu(weight: b.group == nil ? .semibold : .regular))
                                 Spacer(minLength: 4)
                                 Badge(phase: d.phase(e), check: d.checkmark(e))
                             }.padding(.leading, b.group == nil ? 10 : 26).padding(.trailing, 7).frame(height: 26)
                                 .contentShape(Rectangle())
                         }
-                        .help([d.title(e), d.project(e)].compactMap { $0 }.joined(separator: " · "))
+                        .help([d.title(e), d.project(e), e.app.rawValue].compactMap { $0 }.joined(separator: " · "))
                     }
                 }
                 if b.id != blocks.last?.id { Divider().frame(height: 7) }
@@ -74,7 +74,7 @@ struct MenuBarView: View {
             + (current.isEmpty && canRestore ? 28 : 0)
         VStack(spacing: 4) {
             if !d.online {
-                Text("History unavailable · showing saved tasks").font(.caption).foregroundStyle(.secondary)
+                Text("Codex history unavailable").font(.caption).foregroundStyle(.secondary)
             }
             if blocks.isEmpty {
                 Text("No open tasks").foregroundStyle(.secondary).frame(maxHeight: .infinity)

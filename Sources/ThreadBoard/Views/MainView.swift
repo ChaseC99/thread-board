@@ -97,19 +97,19 @@ struct MainView: View {
             activate(e, small: small)
         } label: {
             HStack(spacing: small ? 7 : 11) {
-                VStack(alignment: .leading, spacing: 2) {
-                    ChatTitle(title: d.title(e), archived: b.archived)
-                    if let project = d.project(e) {
-                        Text(project).font(small ? .caption : .callout).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
+                ChatLabel(
+                    title: d.title(e), app: e.app, archived: b.archived,
+                    layout: .board(project: d.project(e), font: small ? .caption : .callout))
                 Spacer(minLength: 2)
-                if !small { Text(phase.label).foregroundStyle(.secondary).font(.callout).lineLimit(1).fixedSize() }
-                Badge(phase: phase, check: d.checkmark(e)).padding(.trailing, 10)
+                if phase != .untracked {
+                    if !small { Text(phase.label).foregroundStyle(.secondary).font(.callout).lineLimit(1).fixedSize() }
+                    Badge(phase: phase, check: d.checkmark(e)).padding(.trailing, 10)
+                }
             }.padding(.leading, (b.group != nil ? 16 : 0) + (small ? 6 : 10)).padding(.vertical, small ? 6 : 9)
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
-        .help(d.title(e) + " · " + phase.label + "\n" + e.path + "\nClick to open · ⌘-click to select")
+        .help((e.isClaudeChat ? d.title(e) : d.title(e) + " · " + phase.label + "\n" + e.path)
+              + "\nClick to open in \(e.app.rawValue) · ⌘-click to select")
     }
 
     func groupCard(_ b: TaskBlock, _ g: Folder, _ small: Bool) -> some View {
@@ -222,7 +222,7 @@ struct MainView: View {
             Divider()
             HStack(spacing: 5) {
                 if small { UsageButton(d: d, leading: true) } else { SettingsButton(d: d) }
-                if !d.online { Text("History unavailable").lineLimit(1) }
+                if !d.online { Text("Codex history unavailable").lineLimit(1) }
                 Spacer(minLength: 2)
                 if d.trusted < 5 { Button("Hooks") { d.selected = "settings" }.buttonStyle(.link) }
                 if !small { Text("\(blocks.reduce(0){$0+$1.items.count}) tasks").lineLimit(1) }

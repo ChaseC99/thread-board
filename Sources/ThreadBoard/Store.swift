@@ -58,7 +58,7 @@ struct StateFile:Codable,Equatable {
         let pins = recentOnly ? projectPins : []
         var pinned = [String: ProjectShortcut]()
         var shortcuts = [ProjectShortcut]()
-        for entry in newestFirst {
+        for entry in newestFirst where !entry.isClaude {
             // Project settings use the folder name. Open its most recently used checkout.
             guard let key = entry.project else { continue }
             if recentOnly && (!entry.path.hasPrefix("/") || hidden.contains(key)) { continue }
@@ -114,7 +114,9 @@ struct StateFile:Codable,Equatable {
             let baseline=previous?.lastPromptAt ?? previous?.activity?.time ?? previous?.updated ?? 0
             let sent=(e.lastPromptAt ?? 0) > baseline
             let newTurn=e.activity.map{$0.turn != last && (!last.isEmpty || e.updated > (previous?.updated ?? 0))} ?? false
-            if sent || (resurface && newTurn) {done[e.id]=nil}
+            // Claude assigns a completion ID only when the reply finishes.
+            // Finishing the reply we just archived isn't another turn.
+            if sent || (resurface && newTurn && (!e.isClaude || previous?.activity != nil)) {done[e.id]=nil}
         }
         tasks[e.id]=e
     }
@@ -174,6 +176,9 @@ final class Desk {
     let file:URL
     private let eventDirectory:URL
     var feed = Feed()
+    @ObservationIgnored private var claudeMonitor: ClaudeMonitor?
+    private var claudeIDs = Set<String>()
+    private var claudePhases = [String: Phase]()
     private var busy = false
     private var queuedLimit: Int?
     private(set) var pulse: Timer?
@@ -189,6 +194,7 @@ final class Desk {
     func manualRefresh() {
         checking = true
         result = "Refreshing…"
+        claudeMonitor?.refresh()
         refresh(true)
     }
     private func finish(_ message: String) {
@@ -290,7 +296,7 @@ final class Desk {
         }
     }
     func checkmark(_ entry:Entry)->Checkmark {
-        guard online, data.done[entry.id]==nil, entry.showCheck(at:now),
+        guard phase(entry) == .finished, data.done[entry.id]==nil, entry.showCheck(at:now),
               let turn=entry.activity?.turn else {return .hidden}
         return data.openedTurns?[entry.id]==turn ? .opened : .unopened
     }
@@ -316,7 +322,45 @@ final class Desk {
     func start() {
         watch()
         events()
+        claudeMonitor = ClaudeMonitor { [weak self] in self?.ingestClaude($0) }
+        claudeMonitor?.start()
         refresh(true)
+    }
+
+    func ingestClaude(_ snapshot: ClaudeSnapshot, at time: Double = Date.now.timeIntervalSince1970) {
+        // Keep live state out of tasks.json. After a crash or relaunch, only a
+        // currently running Desktop process can supply a spinner or a hand.
+        var phases = [String: Phase]()
+        var rows = [Entry]()
+        for chat in snapshot.chats where chat.isArchived != true {
+            let process = snapshot.process(for: chat)
+            guard let row = chat.entry(previous: data.tasks[chat.sessionId], process: process) else { continue }
+            phases[chat.sessionId] = process?.phase
+            rows.append(row)
+        }
+        rows.sort { $0.recency == $1.recency ? $0.id < $1.id : $0.recency > $1.recency }
+        let ids = Set(rows.map(\.id))
+        let changed = claudeIDs != ids || claudePhases != phases
+        claudeIDs = ids
+        claudePhases = phases
+        // Refresh already grouped/renamed rows even after they leave the recent 30.
+        var updates = rows.enumerated().compactMap { index, row -> Entry? in
+            let existing = data.tasks[row.id]
+            guard index < 30 || existing != nil || phases[row.id] != nil else { return nil }
+            return row == existing ? nil : row
+        }
+        // Titles and messages arrive independently. A title alone cannot add
+        // a chat, advance its clock or undo an archive.
+        for id in Set(snapshot.promptTimes.keys).union(snapshot.titles.keys) {
+            let previous = data.tasks[id]
+            let sent = max(snapshot.promptTimes[id] ?? 0, previous?.lastPromptAt ?? 0)
+            guard sent > 0, sent <= time, time - sent < Self.archiveInterval else { continue }
+            let name = snapshot.titles[id] ?? previous?.title ?? "Chat · " + id.suffix(6)
+            let row = Entry(id: id, title: name, path: "", updated: sent, lastPromptAt: sent)
+            if row != previous { updates.append(row) }
+        }
+        if !updates.isEmpty { ingest(updates) }
+        if !updates.isEmpty || changed { tick() }
     }
 
     // Combine sends, completions and discovery into one targeted history read.
@@ -385,8 +429,10 @@ final class Desk {
     }
     func refreshIfNeeded() {
         tick()
-        if !online || (last ?? .distantPast).timeIntervalSinceNow < -60 { refresh() }
-        else { discover() }
+        if !online || (last ?? .distantPast).timeIntervalSinceNow < -60 {
+            claudeMonitor?.refresh()
+            refresh()
+        } else { discover() }
     }
 
     func refresh(_ force: Bool = false, ids: [String] = [], limit: Int = 30) {
@@ -408,7 +454,8 @@ final class Desk {
             }
         }
         let saved = data.tasks
-        let legacy = last == nil && ids.isEmpty ? Set(saved.values.filter { $0.lastPromptAt == nil }.map(\.id)) : []
+        let legacy = last == nil && ids.isEmpty
+            ? Set(saved.values.filter { !$0.isClaude && $0.lastPromptAt == nil }.map(\.id)) : []
         Task {
             let snapshot = await withFeed { feed in
                 let list = try feed.load(limit, ids: ids, saved: saved)
@@ -430,7 +477,7 @@ final class Desk {
                 online = false
                 feed.close()
                 feed = Feed()
-                if checking && queuedLimit == nil { finish("Refresh failed") }
+                if checking && queuedLimit == nil { finish("Codex refresh failed") }
                 return
             }
             if let count { trusted = count }
@@ -440,7 +487,7 @@ final class Desk {
             let changes = ingestHistory(list, backfill: backfill)
             if force && checking && queuedLimit == nil {
                 checkUsage(true)
-                finish(changes == 0 ? "Up to date · \(list.count) checked" : "Updated \(changes) of \(list.count) chats")
+                finish(changes == 0 ? "Up to date · \(list.count) Codex chats checked" : "Updated \(changes) of \(list.count) Codex chats")
             }
             tick()
         }
@@ -499,6 +546,8 @@ final class Desk {
         if !updates.isEmpty, ingest(updates) > 0 { tick() }
     }
     func phase(_ e:Entry)->Phase {
+        if e.isClaudeChat { return .untracked }
+        if e.isClaudeCode { return claudePhases[e.id] ?? e.status(true, now) }
         let p=e.status(online,now,pending:pendingRequests[e.id])
         if p.isActive && !codexRunning {return .unknown}
         return p
@@ -507,7 +556,10 @@ final class Desk {
     func project(_ e:Entry)->String? {e.project.map{data.projects[$0] ?? $0}}
     private static let archiveInterval:TimeInterval=3600
     func ageStamp(_ e:Entry)->Double {
-        max(e.lastPromptAt ?? 0,e.activity?.time ?? e.updated,data.restoredAt?[e.id] ?? 0)
+        // Older versions saved the visit in updated. Keep those rows in
+        // Older until a real send or an explicit restore.
+        if e.isClaudeChat { return max(e.lastPromptAt ?? -.infinity, data.restoredAt?[e.id] ?? -.infinity) }
+        return max(e.lastPromptAt ?? 0,e.activity?.time ?? e.updated,data.restoredAt?[e.id] ?? 0)
     }
     var archivableSelection:Set<String> {
         guard !selection.isEmpty,selected != "done",selected != "settings" else {return []}
@@ -550,6 +602,7 @@ final class Desk {
         let key=menu ? "all":selected
         let q=menu ? "":query.trimmingCharacters(in:.whitespacesAndNewlines)
         let rows=data.tasks.values.filter{e in
+            if e.isClaudeCode && !claudeIDs.contains(e.id) { return false }
             let g=data.membership[e.id]
             return !data.isProjectHidden(e) && (key=="all" || key=="done" || key==g || (key=="loose" && g==nil))
         }
@@ -562,11 +615,17 @@ final class Desk {
         for (id,items) in map {
             let group=data.groups.first{$0.id==id}
             // Classify the whole group before search filters out any active members.
-            let aged=items.allSatisfy{data.done[$0.id] != nil || now - ageStamp($0) >= Self.archiveInterval}
-            let matches=items.filter{e in
-                q.isEmpty || [title(e),e.title,project(e) ?? "",group?.name ?? "",e.path].contains{$0.localizedCaseInsensitiveContains(q)}
+            let aged = items.allSatisfy {
+                data.done[$0.id] != nil || (claudePhases[$0.id] == nil && now - ageStamp($0) >= Self.archiveInterval)
             }
-            let sections=Dictionary(grouping:matches){aged || data.done[$0.id] != nil}
+            let matches = items.filter { e in
+                q.isEmpty || [title(e), e.title, project(e) ?? "", group?.name ?? "", e.path, e.app.rawValue]
+                    .contains { $0.localizedCaseInsensitiveContains(q) }
+            }
+            let sections = Dictionary(grouping: matches) { entry in
+                aged || data.done[entry.id] != nil ||
+                    (entry.isClaudeChat && entry.lastPromptAt == nil && data.restoredAt?[entry.id] == nil)
+            }
             for (archived,entries) in sections where archived || key != "done" {
                 result.append(TaskBlock(group:menu && entries.count==1 ? nil:group,
                                         items:entries.sorted(by:before),archived:archived))
@@ -588,7 +647,7 @@ final class Desk {
         guard let url = project.newChatURL, launch(url) else { error = "Unable to open Codex."; return }
     }
     func open(_ e:Entry, at time:Double=Date().timeIntervalSince1970, using launch:(URL)->Bool = NSWorkspace.shared.open){
-        guard launch(e.url) else {error="Unable to open Codex.";openWindow?();return}
+        guard launch(e.url) else {error="Unable to open \(e.app.rawValue).";openWindow?();return}
         currentChat = (e.id, time, nil)
         guard checkmark(e) == .unopened, let turn=e.activity?.turn,
               data.tasks[e.id]?.activity?.turn==turn else {return}

@@ -14,7 +14,7 @@ The optional hooks report activity across local Codex sessions. They can receive
 
 2. In Thread Board, choose **Settings → Set Up Hooks… → Add Hooks**. This creates `~/.codex/hooks.json`. If the file already exists, setup leaves it untouched. Review the [five definitions](../Sources/ThreadBoard/Hooks.swift) and merge them manually if needed.
 3. In **Codex → Settings → Hooks**, review and approve the five commands that run `Agent Desk.app/Contents/MacOS/Observe`. Refresh Thread Board with **⌘R** and check for **5 of 5** trusted hooks in Settings.
-4. To receive alerts, enable **Notify when approval is requested** in Thread Board.
+4. To receive alerts, enable **Notify when Codex requests approval** in Thread Board.
 
 ### Status icons
 
@@ -26,25 +26,47 @@ The optional hooks report activity across local Codex sessions. They can receive
 
 The board and menu bar highlight the last chat you opened through Thread Board. Opening another row moves the highlight. Opening a project shortcut, switching chats in Codex, and sending a follow-up in the highlighted chat all leave it in place.
 
-The highlight clears when you send a message in a different chat or quit Thread Board. For an unfamiliar chat, Thread Board waits for Codex history to confirm it before clearing the highlight. Background sessions that never appear in history leave it alone.
+The highlight clears when you send a message in a different chat or quit Thread Board. For an unfamiliar Codex chat, Thread Board waits for Codex history to confirm it before clearing the highlight. Background sessions that never appear in history leave it alone.
+
+## Claude Code chats
+
+Thread Board reads local Code session metadata from the profiles stored in `~/Library/Application Support/Claude/claude-code-sessions`. It imports the 30 most recent unarchived chats, keeps previously imported chats up to date, and includes active chats. A chat archived or removed in Claude disappears from the list. Archiving in Thread Board only affects the board.
+
+Thread Board watches that folder and `~/.claude/sessions` for changes, even with the board closed. It matches a live Desktop process to its chat by session ID. It never starts the Claude CLI, modifies Claude settings, reads transcripts, or sends a prompt. Cowork, cloud coding sessions and standalone terminal sessions are outside this integration.
+
+- **Running** indicates a busy session. **Review request** indicates a permission or sandbox prompt. Other waits show **Needs input**.
+- **Finished** requires a recorded turn end. An interrupted turn shows **Stopped**. Without enough evidence, the board shows **Unknown**. Closing a process alone doesn't count as a reply.
+- The board uses the last recorded prompt time for ordering. If that is missing, it uses a user timestamp confirmed by a turn end or falls back to the creation time for a chat with a recorded turn. Empty sessions stay off the board.
+
+**Open in Claude** and **Copy Chat Link** use the Desktop session ID. Claude's local file formats and session links can change with app updates. Press **⌘R** to reread the files if updates appear to be missing.
+
+## Regular Claude chats
+
+Thread Board imports a regular Claude chat when it finds a message you sent within the last hour. A follow-up moves the chat up and brings it back from **Older**, even if you stayed in the same chat. Opening the chat or receiving a reply leaves its position and archive status unchanged. Regular chats have no project or live status badge.
+
+Thread Board watches Claude Desktop's local cache under `~/Library/Application Support/Claude`. It reads message senders and creation times from cached conversations in `IndexedDB` and looks up titles in `Session Storage`. It skips message text and saves only the chat ID, title and last send time from these files. No polling, hooks, or Accessibility permission are needed.
+
+Claude may take time to cache a new message. If the local cache is missing or unreadable, Thread Board waits for a confirmed send. Chats saved by older versions with only a visit time remain in **Older**. After an hour, imported chats normally move there too. This local history cannot reliably detect deletions in Claude.
 
 ## History and privacy
 
-Thread Board reads local thread metadata through the installed Codex app server. It ignores message previews and never sends prompts or resumes threads. The usage ring shows remaining Codex usage. Hover for time remaining or click for the reset date.
+Thread Board reads local Codex thread metadata through the installed Codex app server. It ignores message previews and never sends prompts or resumes threads. The usage ring shows remaining Codex usage. Hover for time remaining or click for the reset date.
 
-Thread Board reads the recent list on launch and when you reopen the menu or board after a minute without a refresh. Press **⌘R** to refresh sooner. When both lists are closed, Thread Board still receives local hooks but defers history lookups until you reopen a list. If approval alerts are enabled, a permission request in a new chat can trigger one lookup for the title and project. Retries wait until a list opens.
+Thread Board reads the recent list on launch and when you reopen the menu or board after a minute without a refresh. Press **⌘R** to refresh sooner. When both lists are closed, Thread Board still receives local hooks but defers Codex history lookups until you reopen a list. If approval alerts are enabled, a permission request in a new chat can trigger one lookup for the title and project. Retries wait until a list opens.
 
 While Codex is running, Thread Board watches local session files for active, unarchived chats shown by the current search or group. The open menu covers all visible projects. Watching stops when both lists are out of view.
 
 For question cards and computer use, Thread Board reads up to the last 4 MiB of each watched file, then reads new records when macOS reports a write. It checks thread and turn IDs, message types, the presence of questions, and tool names, call IDs and timestamps. It skips message text, question text, answers, tool arguments and results. If the file is unavailable or the request is outside the initial read, the hand may be missing. There is no polling fallback.
 
-- **History unavailable** — Check that you're signed in and have local chats. Thread Board looks for the [Codex executable](../Sources/ThreadBoard/Feed.swift) bundled with ChatGPT or Codex in `/Applications`, then in `/opt/homebrew/bin` and `/usr/local/bin`. Press **⌘R** to retry.
+- **Codex history unavailable** — Check that you're signed in and have local chats. Thread Board looks for the [Codex executable](../Sources/ThreadBoard/Feed.swift) bundled with ChatGPT or Codex in `/Applications`, then in `/opt/homebrew/bin` and `/usr/local/bin`. Press **⌘R** to retry.
 - **Missing threads** — Settings can import up to 100 recent chats for the current account. Hosted chats are excluded. Check **Older** for threads inactive for an hour. A group moves there when all its threads are inactive.
 - **Unknown status** — Open Codex and refresh. A running indicator expires after 15 minutes without fresh evidence.
 
 Thread titles, project paths, groups, settings, event records, and the last turn marked opened per chat stay in `~/Library/Application Support/Agent Desk`. Switching accounts or archiving a thread in Codex does not clear saved rows. Pins and display names apply to every checkout with the same folder name.
 
-Thread Board treats chats whose working directory matches `~/Documents/Codex/YYYY-MM-DD/<folder>` as chats without a project. They appear without a subtitle, and their folders stay out of project settings.
+The board shows the project and app beneath each chat title. For chats without a project, that line shows only **Codex** or **Claude**. The menu bar shows the app beside the title.
+
+Thread Board treats chats whose working directory matches `~/Documents/Codex/YYYY-MM-DD/<folder>` as chats without a project. Their folders stay out of project settings.
 
 ### Project dock
 
@@ -90,6 +112,10 @@ Open [Package.swift](../Package.swift) in Xcode or run the following commands fr
 For local UI testing, run `bash build.sh && open "build/Thread Board.app"`. The bundle includes the menu bar icon, app metadata and hook helper. The [packaging script](../build.sh) signs copies of the executables so SwiftPM can reuse its build products.
 
 Use a Swift 6 toolchain for the [tests](../Tests/ThreadBoardTests/). To include the integration test that queries local history, run `THREAD_BOARD_LIVE_TESTS=1 swift test` with a signed-in account and at least one local thread.
+
+With a local Claude Code chat open in Claude Desktop, run `THREAD_BOARD_CLAUDE_LIVE_TESTS=1 swift test` to verify the local metadata and live session match. The default tests use temporary files for Claude, including the filesystem watcher test.
+
+With a regular Claude Desktop chat cached locally, run `THREAD_BOARD_CHAT_LIVE_TESTS=1 swift test` to check that Thread Board can read user message timestamps.
 
 With Node.js available, run `bash Scripts/test-observer.sh "build/Thread Board.app/Contents/MacOS/Observe"` to check six events using a disposable thread ID. Omit the path to test the installed compatibility link.
 

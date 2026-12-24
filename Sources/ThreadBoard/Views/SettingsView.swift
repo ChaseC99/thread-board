@@ -37,7 +37,7 @@ struct SettingsView: View {
                 .onChange(of: d.data.darkMode) { d.settingsChanged?() }
                 Toggle("Expand groups by default", isOn: $d.data.expand)
                 Toggle("Restore archived tasks on a new turn", isOn: $d.data.resurface)
-                Toggle("Notify when approval is requested", isOn: $d.data.notify).onChange(of: d.data.notify) {
+                Toggle("Notify when Codex requests approval", isOn: $d.data.notify).onChange(of: d.data.notify) {
                     if d.data.notify {
                         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in
                             if !ok {
