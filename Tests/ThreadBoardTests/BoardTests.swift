@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import UniformTypeIdentifiers
 
 @testable import ThreadBoard
 
@@ -278,11 +279,39 @@ final class BoardTests {
         #expect(board.data.projectIcons?[ios.key] == nil)
     }
 
-    @Test func manualProjectImagesSurviveMovingOriginal() throws {
+    private func projectPNG() throws -> Data {
         let bitmap = try #require(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        return try #require(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    @Test func projectImageDrops() async throws {
+        func drop(_ provider: NSItemProvider) async -> Data? {
+            await withCheckedContinuation { continuation in
+                let accepted = ProjectArtwork.importDrop([provider]) { continuation.resume(returning: $0) }
+                if !accepted { continuation.resume(returning: nil) }
+            }
+        }
+        let png = try projectPNG()
+        let file = root.appending(path: "My Logo.png")
+        try png.write(to: file)
+        let expected = try #require(ProjectArtwork.importImage(file))
+        let finder = NSItemProvider(item: file.dataRepresentation as NSData, typeIdentifier: UTType.fileURL.identifier)
+        let image = NSItemProvider(item: png as NSData, typeIdentifier: UTType.png.identifier)
+        #expect(await drop(finder) == expected)
+        #expect(await drop(NSItemProvider(object: file as NSURL)) == expected)
+        #expect(await drop(image) == expected)
+        #expect(try Data(contentsOf: file) == png)
+
+        try Data("invalid image".utf8).write(to: file)
+        #expect(await drop(finder) == nil)
+        #expect(!ProjectArtwork.importDrop([image, finder]) { _ in })
+        #expect(!ProjectArtwork.importDrop([NSItemProvider(object: "thread" as NSString)]) { _ in })
+    }
+
+    @Test func manualProjectImagesSurviveMovingOriginal() throws {
+        let png = try projectPNG()
         let project = ProjectShortcut(name: "QR Me (Web)", path: root.path)
         let file = root.appending(path: "favicon.png")
         try png.write(to: file)

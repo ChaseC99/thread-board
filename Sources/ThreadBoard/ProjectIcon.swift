@@ -36,10 +36,28 @@ struct ProjectIconStyle: Codable, Equatable {
 }
 
 enum ProjectArtwork {
-    // Read only the image explicitly chosen in the file picker. Store a small PNG
-    // so drawing a tile never needs the original file or its containing folder.
+    static func importDrop(_ providers: [NSItemProvider], completion: @escaping @MainActor (Data?) -> Void) -> Bool {
+        guard providers.count == 1, let provider = providers.first else { return false }
+        // A provider's temporary file only exists until its completion handler returns.
+        let read: @Sendable (URL?, Error?) -> Void = { url, _ in
+            let data = url.flatMap { importImage($0) }
+            DispatchQueue.main.async { completion(data) }
+        }
+        if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier, completionHandler: read)
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            // Finder may offer only a file URL.
+            _ = provider.loadObject(ofClass: URL.self, completionHandler: read)
+        } else {
+            return false
+        }
+        return true
+    }
+
+    // Store a small PNG so drawing a tile never needs the original file or its containing folder.
     static func importImage(_ url: URL, badge: Bool = false) -> Data? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard url.isFileURL, (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
                   kCGImageSourceCreateThumbnailWithTransform: true,

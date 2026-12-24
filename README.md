@@ -35,7 +35,7 @@ Threads follow the last message you sent. Opening a Claude chat leaves its posit
 
 With **Older** collapsed, spare space on the narrow board shows [activity cards](docs/guide.md#activity-cards) and global shortcuts. The cards rotate hourly. Hover over a card to pause rotation and reveal the arrows and dots for switching cards. Shortcuts open VS Code, Chrome, Device Hub, Xcode, the [GitHub PR inbox](https://github.com/pulls/inbox), and Claude. They shrink to an icon row as space runs out. Recent threads always take priority.
 
-The [project dock](docs/guide.md#project-dock) below the app shortcuts shows up to six projects. Click a project to start a Codex chat in its folder. Right-click a project to edit its display name, icon, or monochrome badge.
+The [project dock](docs/guide.md#project-dock) below the app shortcuts shows up to six projects. Click a project to start a Codex chat in its folder. Drag an image onto a tile to change its icon. Right-click a project to edit its display name, icon, or monochrome badge.
 
 In **Settings → Projects**, click the pin beside a project to keep it at the front of the dock. Pinned projects appear in the order you pin them. The dock fills the remaining spaces with your most recently messaged projects, sorted alphabetically by display name. Click the project icon, name, or pencil to open the same editor.
 

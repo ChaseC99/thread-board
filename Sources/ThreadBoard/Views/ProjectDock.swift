@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ProjectDockLayout {
     static let columns = 3
@@ -72,6 +73,8 @@ private struct ProjectTile: View {
     let rename: (String) -> Void
     @State private var hovered = false
     @State private var editing = false
+    @State private var targeted = false
+    @State private var invalidImage = false
 
     var body: some View {
         Button(action: open) {
@@ -92,6 +95,14 @@ private struct ProjectTile: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .projectEditor(for: project, style: $style, isPresented: $editing, rename: rename)
+        .overlay { DropOutline(targeted: targeted, compact: layout.compact, inset: 0) }
+        .onDrop(of: [.image, .fileURL], isTargeted: $targeted) { providers in
+            ProjectArtwork.importDrop(providers) { data in
+                guard let data else { invalidImage = true; return }
+                style.base = .thumbnail(data)
+            }
+        }
+        .alert("Can’t read this image", isPresented: $invalidImage) { Button("OK") {} }
         .accessibilityLabel("New Codex chat in \(project.name)")
         .accessibilityAction(named: "Edit Project") { editing = true }
     }

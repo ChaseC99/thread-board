@@ -88,7 +88,7 @@ Click a filled pin to unpin a project. Pinning and unpinning leave the thread li
 
 Click a tile to start a chat in that project. Thread Board passes the project path directly to Codex without checking or scanning the folder. To start a chat without a project, press [**⌘⌥O** in Codex](https://learn.chatgpt.com/docs/reference/commands).
 
-Project tiles show the first letter of the display name until you choose an icon. Right-click or Control-click a tile to edit it. To edit any project, open **Settings → Projects** and click its icon, name, or pencil. Renamed projects show their folder name under the display name in Settings.
+Project tiles show the first letter of the display name until you choose an icon. Drop an image onto a tile to change its icon and keep its badge. Right-click or Control-click a tile to edit it. To edit any project, open **Settings → Projects** and click its icon, name, or pencil. Renamed projects show their folder name under the display name in Settings.
 
 Both places open the same editor. Change the display name in the text field, or clear it to use the folder name. Renaming leaves the folder on disk unchanged. Click the icon on the left to choose a local image. Under **Badge**, pick a symbol, **None**, or **Custom** for a grayscale image. Click the checkmark or press Return to finish.
 

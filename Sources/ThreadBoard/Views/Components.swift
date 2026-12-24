@@ -106,7 +106,7 @@ struct TaskScrollView<Content: View>: View {
     }
 }
 
-private struct DropOutline: View {
+struct DropOutline: View {
     let targeted: Bool
     let compact: Bool
     let inset: CGFloat
