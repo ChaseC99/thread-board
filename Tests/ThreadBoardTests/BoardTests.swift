@@ -41,6 +41,53 @@ final class BoardTests {
         #expect(Desk(support: root).data == board.data)
     }
 
+    @Test func usageVisibilityPersistsIndependently() throws {
+        #expect(board.data[showsUsage: .codex] && board.data[showsUsage: .claude])
+        board.data.ingest(other)
+        let oldFile = try Data(contentsOf: board.file)
+        #expect(!String(decoding: oldFile, as: UTF8.self).contains("hiddenUsage"))
+
+        let saved = Desk(support: root)
+        #expect(saved.data[showsUsage: .codex] && saved.data[showsUsage: .claude])
+        saved.data[showsUsage: .claude] = false
+        let codexOnly = Desk(support: root)
+        #expect(codexOnly.data[showsUsage: .codex] && !codexOnly.data[showsUsage: .claude])
+        codexOnly.boardVisible = true
+        codexOnly.checkClaudeUsage(true)
+        #expect(!codexOnly.claudeUsageBusy)
+
+        codexOnly.data[showsUsage: .codex] = false
+        let neither = Desk(support: root)
+        #expect(!neither.data[showsUsage: .codex] && !neither.data[showsUsage: .claude])
+        neither.data[showsUsage: .claude] = true
+        let claudeOnly = Desk(support: root)
+        #expect(!claudeOnly.data[showsUsage: .codex] && claudeOnly.data[showsUsage: .claude])
+        claudeOnly.data[showsUsage: .codex] = true
+        #expect(Desk(support: root).data == board.data)
+    }
+
+    @Test func hiddenUsageRingsLeaveNoFooterGap() throws {
+        func width(codex: Bool, claude: Bool, leading: Bool) throws -> Int {
+            board.data[showsUsage: .codex] = codex
+            board.data[showsUsage: .claude] = claude
+            // Keep a measurable sibling even when neither ring is present.
+            let footer = HStack(spacing: 0) {
+                UsageButtons(d: board, leading: leading)
+                Color.clear.frame(width: 10, height: 32)
+            }.fixedSize()
+            let image = try #require(ImageRenderer(content: footer).cgImage)
+            return image.width - 10
+        }
+        for leading in [true, false] {
+            let both = try width(codex: true, claude: true, leading: leading)
+            let codex = try width(codex: true, claude: false, leading: leading)
+            let claude = try width(codex: false, claude: true, leading: leading)
+            let neither = try width(codex: false, claude: false, leading: leading)
+            #expect(codex == claude && codex > 0 && both > codex)
+            #expect(neither == 0)
+        }
+    }
+
     @Test func projectFolders() {
         let codexRoot = URL.documentsDirectory.appendingPathComponent("Codex").path
         func chat(_ path: String) -> Entry {

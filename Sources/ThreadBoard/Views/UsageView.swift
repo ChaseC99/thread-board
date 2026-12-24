@@ -1,64 +1,99 @@
 import SwiftUI
 
-struct UsageButton: View {
+struct UsageButtons: View {
     let d: Desk
     var leading = false
-    @State private var hover = false
-    @State private var pinned = false
+    @State private var hover: UsageSource?
+    @State private var pinned: UsageSource?
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private func refresh(_ source: UsageSource) {
+        switch source {
+        case .codex: d.checkUsage()
+        case .claude: d.checkClaudeUsage()
+        }
+    }
+
+    private func dismiss() {
+        pinned = nil
+        hover = nil
+    }
+
     var body: some View {
-        TimelineView(.everyMinute) { context in
-            let date = context.date
-            let window = d.usage
-            Button {
-                pinned.toggle()
-                if pinned { d.checkUsage() }
-            } label: {
-                ZStack {
-                    Circle().stroke(Color.secondary.opacity(0.32), lineWidth: 2.2)
-                    if let w = window, w.reset.map({ $0 > date }) ?? true {
-                        Circle().trim(from: 0, to: CGFloat(w.remaining) / 100)
-                            .stroke(Color.primary.opacity(0.84), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                        if let elapsed = w.elapsed(date) {
-                            Capsule().fill(Color(nsColor: .windowBackgroundColor)).frame(width: 3.5, height: 7)
-                                .overlay(Capsule().fill(Color.primary.opacity(0.72)).frame(width: 1.5, height: 6))
-                                .offset(y: -10).rotationEffect(.degrees(-360 * elapsed))
-                        }
-                    }
-                }.frame(width: 20, height: 20).padding(5).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Codex Usage")
-                .accessibilityValue(window?.countdown(date) ?? "Unavailable")
-                .onChange(of: d.boardVisible && d.online, initial: true) { if d.boardVisible { d.checkUsage() } }
-                .onChange(of: date) { if let reset = window?.reset, reset <= date { d.checkUsage() } }
-                .onHover { over in
-                    hover = over
-                    if over { d.checkUsage() }
+        let showCodex = d.data[showsUsage: .codex]
+        let showClaude = d.data[showsUsage: .claude]
+        if showCodex || showClaude {
+            TimelineView(.everyMinute) { context in
+                let date = context.date
+                let fiveHour = d.claudeUsage?.fiveHour.flatMap { w in
+                    w.reset.map { $0 <= date } == true ? nil : w
                 }
+                HStack(spacing: 5) {
+                    if showCodex {
+                        button(.codex, window: d.usage, fiveHour: nil, date: date)
+                            .onChange(of: d.boardVisible && d.online, initial: true) { d.checkUsage() }
+                            .onChange(of: date) {
+                                if let reset = d.usage?.reset, reset <= date { d.checkUsage() }
+                            }
+                    }
+                    if showClaude {
+                        button(.claude, window: d.claudeUsage?.weekly, fiveHour: fiveHour, date: date)
+                            .onChange(of: d.boardVisible, initial: true) { d.checkClaudeUsage() }
+                            .onChange(of: date) { d.checkClaudeUsage() }
+                    }
+                }
+                .fixedSize()
                 .overlay(alignment: leading ? .bottomLeading : .bottomTrailing) {
-                    if hover || pinned {
+                    if let selected = pinned ?? hover, d.data[showsUsage: selected] {
+                        let claude = selected == .claude
                         UsageDetail(
-                            window: window, date: date, full: pinned, busy: d.usageBusy, allowed: d.usageAllowed
+                            source: selected, window: claude ? d.claudeUsage?.weekly : d.usage,
+                            fiveHour: claude ? fiveHour : nil, date: date, full: pinned != nil,
+                            busy: claude ? d.claudeUsageBusy : d.usageBusy, allowed: claude ? nil : d.usageAllowed
                         )
-                        .offset(y: -34)
-                        .allowsHitTesting(pinned)
+                        .offset(y: -36)
+                        .allowsHitTesting(pinned != nil)
                         .transition(.opacity)
                     }
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover || pinned)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: pinned != nil || hover != nil)
                 .background {
-                    if pinned {
-                        UsageDismissal {
-                            pinned = false
-                            hover = false
-                        }
-                    }
+                    if pinned != nil { UsageDismissal(dismiss: dismiss) }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-                    pinned = false
-                    hover = false
+            }
+            .onChange(of: d.boardVisible) { if !d.boardVisible { dismiss() } }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                dismiss()
+            }
+        }
+    }
+
+    private func button(_ source: UsageSource, window: UsageWindow?, fiveHour: UsageWindow?, date: Date) -> some View {
+        let progress = UsageProgress(window: window, fiveHour: fiveHour, date: date)
+        let summary = window?.countdown(date) ?? "Usage unavailable"
+        return Button {
+            if pinned == source { dismiss() }
+            else { pinned = source; refresh(source) }
+        } label: {
+            HStack(spacing: 4) {
+                UsageRing(source: source, progress: progress)
+                if let fiveHour, fiveHour.remaining == 0, let time = fiveHour.timeUntilReset(at: date) {
+                    Text("5h resets in \(time)").foregroundStyle(UsageSource.orangeText(scheme))
+                        .font(.caption).monospacedDigit()
                 }
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(source.rawValue) Usage")
+        .accessibilityValue(fiveHour.map { "Weekly: \(summary). 5-hour: \($0.countdown(date))" } ?? summary)
+        .onHover { over in
+            if over { hover = source; refresh(source) }
+            else if hover == source { hover = nil }
+        }
+        .onDisappear {
+            if pinned == source { pinned = nil }
+            if hover == source { hover = nil }
         }
     }
 }
@@ -99,12 +134,15 @@ private struct UsageDismissal: NSViewRepresentable {
     }
 }
 
-private struct UsageDetail: View {
+struct UsageDetail: View {
+    let source: UsageSource
     let window: UsageWindow?
+    let fiveHour: UsageWindow?
     let date: Date
     let full: Bool
     let busy: Bool
     let allowed: Bool?
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // The percentage leads on expansion. Let the countdown slide clear before collapsing.
@@ -136,6 +174,9 @@ private struct UsageDetail: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0))
         VStack(alignment: .leading, spacing: 10) {
+            if full {
+                Text(source.rawValue).font(.headline).transition(labelTransition)
+            }
             if let window, window.reset.map({ $0 > date }) ?? true {
                 let time = window.timeUntilReset(at: date)
                 layout {
@@ -153,7 +194,8 @@ private struct UsageDetail: View {
                     }
                     .geometryGroup()
                     if full {
-                        UsageBar(remaining: window.remaining).transition(labelTransition)
+                        UsageBar(progress: UsageProgress(window: window, fiveHour: fiveHour, date: date))
+                            .transition(labelTransition)
                     } else if time != nil {
                         Text("·").bold().opacity(0.46).padding(.horizontal, 6)
                             .accessibilityHidden(true).transition(labelTransition)
@@ -177,10 +219,26 @@ private struct UsageDetail: View {
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
+            } else if source == .claude && !busy {
+                Text(fiveHour == nil ? "Usage unavailable" : "Weekly limit unavailable")
             } else if window != nil {
                 Text("Refreshing usage…")
             } else {
                 Text(busy ? "Checking usage…" : "Usage unavailable")
+            }
+            if let fiveHour {
+                HStack(spacing: 4) {
+                    Text("5-hour · \(fiveHour.remaining)% left")
+                        .fontWeight(.semibold).foregroundStyle(UsageSource.orangeText(scheme))
+                    if let time = fiveHour.timeUntilReset(at: date) {
+                        if full { Spacer(minLength: 0) }
+                        else { Text("·").opacity(0.46) }
+                        Text("Resets in \(time)").opacity(full ? 1 : 0.72)
+                    }
+                }
+                .lineLimit(1).minimumScaleFactor(0.85).monospacedDigit()
+            } else if full && source == .claude && window != nil {
+                Text("5-hour usage unavailable").opacity(0.7)
             }
             if full && allowed == false {
                 Text("Included usage is unavailable.").foregroundStyle(.orange).transition(labelTransition)
@@ -201,12 +259,18 @@ private struct UsageDetail: View {
 }
 
 private struct UsageBar: View {
-    let remaining: Int
+    let progress: UsageProgress
 
     var body: some View {
         GeometryReader { geometry in
             Capsule().fill(.primary.opacity(0.11))
-            Capsule().fill(.tint).frame(width: geometry.size.width * CGFloat(remaining) / 100)
+            let width = geometry.size.width * progress.remaining
+            Rectangle().fill(.tint)
+                .frame(width: width)
+                .overlay(alignment: .trailing) {
+                    Rectangle().fill(UsageSource.orange).frame(width: width * progress.tip)
+                }
+                .clipShape(Capsule())
         }
         .frame(height: 6)
         .accessibilityHidden(true)

@@ -48,9 +48,19 @@ Thread Board watches Claude Desktop's local cache under `~/Library/Application S
 
 Claude may take time to cache a new message. If the local cache is missing or unreadable, Thread Board waits for a confirmed send. Chats saved by older versions with only a visit time remain in **Older**. After an hour, imported chats normally move there too. This local history cannot reliably detect deletions in Claude.
 
+## Usage rings
+
+Both usage rings appear in the bottom bar by default. In **Settings → Usage**, turn off Codex, Claude, or both. Thread Board remembers your choices across launches. The switches affect only the bottom bar.
+
+Hover over a logo for the remaining balance and countdown, or click it for the progress bar and reset date. The arc shows the weekly allowance left. The tick marks how much would remain at an even pace through the week. If Codex reports only a shorter limit, its ring and tick use that window.
+
+Claude's orange tip shows the fraction of the filled arc and progress bar left in the five-hour window. For example, if half the five-hour allowance remains, the last half of the filled portion is orange. The total length still shows the weekly balance. If the five-hour allowance runs out, the footer shows the reset countdown when available.
+
+Thread Board reads Claude Desktop's local `plan-usage-history.json` and cached usage responses for the most recently sampled organization. It checks while the board is visible and on refresh. The readings can lag behind Claude. Expired readings are hidden, and the tick appears only when a reset time is available. If a reading is missing, open Claude Desktop's usage settings, then press **⌘R** in Thread Board. Thread Board makes no request to Claude and stores no usage history.
+
 ## History and privacy
 
-Thread Board reads local Codex thread metadata through the installed Codex app server. It ignores message previews and never sends prompts or resumes threads. The usage ring shows remaining Codex usage. Hover for time remaining or click for the reset date.
+Thread Board reads local Codex thread metadata through the installed Codex app server. It ignores message previews and never sends prompts or resumes threads.
 
 Thread Board reads the recent list on launch and when you reopen the menu or board after a minute without a refresh. Press **⌘R** to refresh sooner. When both lists are closed, Thread Board still receives local hooks but defers Codex history lookups until you reopen a list. If approval alerts are enabled, a permission request in a new chat can trigger one lookup for the title and project. Retries wait until a list opens.
 
@@ -116,6 +126,8 @@ Use a Swift 6 toolchain for the [tests](../Tests/ThreadBoardTests/). To include 
 With a local Claude Code chat open in Claude Desktop, run `THREAD_BOARD_CLAUDE_LIVE_TESTS=1 swift test` to verify the local metadata and live session match. The default tests use temporary files for Claude, including the filesystem watcher test.
 
 With a regular Claude Desktop chat cached locally, run `THREAD_BOARD_CHAT_LIVE_TESTS=1 swift test` to check that Thread Board can read user message timestamps.
+
+With a current weekly limit and reset date cached by Claude Desktop, run `THREAD_BOARD_CLAUDE_USAGE_LIVE_TESTS=1 swift test --filter UsageTests` to check the local usage reader.
 
 With Node.js available, run `bash Scripts/test-observer.sh "build/Thread Board.app/Contents/MacOS/Observe"` to check six events using a disposable thread ID. Omit the path to test the installed compatibility link.
 

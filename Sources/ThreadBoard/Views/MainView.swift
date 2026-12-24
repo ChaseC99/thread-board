@@ -221,12 +221,12 @@ struct MainView: View {
                 }
             Divider()
             HStack(spacing: 5) {
-                if small { UsageButton(d: d, leading: true) } else { SettingsButton(d: d) }
+                if small { UsageButtons(d: d, leading: true) } else { SettingsButton(d: d) }
                 if !d.online { Text("Codex history unavailable").lineLimit(1) }
                 Spacer(minLength: 2)
                 if d.trusted < 5 { Button("Hooks") { d.selected = "settings" }.buttonStyle(.link) }
                 if !small { Text("\(blocks.reduce(0){$0+$1.items.count}) tasks").lineLimit(1) }
-                if small { NewGroupButton(d: d).foregroundStyle(.primary) } else { UsageButton(d: d) }
+                if small { NewGroupButton(d: d).foregroundStyle(.primary) } else { UsageButtons(d: d) }
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 11).padding(.vertical, 5).zIndex(1)
         }
         .task(id: turns) { await d.watchRequests(turns) }

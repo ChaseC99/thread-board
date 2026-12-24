@@ -18,9 +18,15 @@ struct ProjectShortcut: Identifiable, Hashable {
 }
 
 enum Checkmark: Int { case hidden, opened, unopened }
+enum UsageSource: String, Codable {
+    case codex = "Codex"
+    case claude = "Claude"
+}
+
 struct StateFile:Codable,Equatable {
     var projectIcons: [String: ProjectIconStyle]?
     private var pinnedProjects: [String]?
+    private var hiddenUsage: Set<UsageSource>?
     var restoredAt:[String:Double]?
     var openedTurns:[String:String]?
     var tasks=[String:Entry](),groups=[Folder](),membership=[String:String](),aliases=[String:String](),projects=[String:String](),hidden=Set<String>(),done=[String:String]()
@@ -29,6 +35,14 @@ struct StateFile:Codable,Equatable {
     subscript(darkModeFor scheme: ColorScheme) -> Bool {
         get { darkMode ?? (scheme == .dark) }
         set { darkMode = newValue }
+    }
+    subscript(showsUsage source: UsageSource) -> Bool {
+        get { hiddenUsage?.contains(source) != true }
+        set {
+            var hidden = hiddenUsage ?? []
+            if newValue { hidden.remove(source) } else { hidden.insert(source) }
+            hiddenUsage = hidden.isEmpty ? nil : hidden
+        }
     }
     var projectPins: [String] { pinnedProjects ?? [] }
     func canPin(_ project: ProjectShortcut) -> Bool {
@@ -148,6 +162,21 @@ final class Desk {
     var usage: UsageWindow?
     var usageBusy = false
     var usageAllowed: Bool?
+    private(set) var claudeUsage: ClaudeUsage?
+    private(set) var claudeUsageBusy = false
+    private var lastClaudeUsage = Date.distantPast
+
+    func checkClaudeUsage(_ force: Bool = false) {
+        guard data[showsUsage: .claude], boardVisible, !claudeUsageBusy,
+              force || -lastClaudeUsage.timeIntervalSinceNow >= 2 else { return }
+        claudeUsageBusy = true
+        Task {
+            claudeUsage = await Task.detached(priority: .utility) { ClaudeUsage.read() }.value
+            lastClaudeUsage = .now
+            claudeUsageBusy = false
+        }
+    }
+
     private var lastUsage = Date.distantPast
     func checkUsage(_ force: Bool = false) {
         guard online, boardVisible, !usageBusy, force || -lastUsage.timeIntervalSinceNow >= 60 else { return }
@@ -195,6 +224,7 @@ final class Desk {
         checking = true
         result = "Refreshing…"
         claudeMonitor?.refresh()
+        checkClaudeUsage(true)
         refresh(true)
     }
     private func finish(_ message: String) {
@@ -486,7 +516,7 @@ final class Desk {
             last = .now
             let changes = ingestHistory(list, backfill: backfill)
             if force && checking && queuedLimit == nil {
-                checkUsage(true)
+                if data[showsUsage: .codex] { checkUsage(true) }
                 finish(changes == 0 ? "Up to date · \(list.count) Codex chats checked" : "Updated \(changes) of \(list.count) Codex chats")
             }
             tick()

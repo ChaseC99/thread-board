@@ -50,6 +50,10 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section("Usage") {
+                Toggle("Show Codex in bottom bar", isOn: $d.data[showsUsage: .codex])
+                Toggle("Show Claude in bottom bar", isOn: $d.data[showsUsage: .claude])
+            }
             Section("Codex") {
                 LabeledContent("Local history", value: d.online ? "Connected" : "Unavailable")
                 HStack(spacing: 8) {

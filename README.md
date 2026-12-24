@@ -25,7 +25,7 @@ The board opens on first launch. To reopen it, click the Thread Board icon (a ch
 
 Claude Desktop's local Code sessions and [regular chats you messaged in the last hour](docs/guide.md#regular-claude-chats) appear automatically alongside Codex threads. Search for **Claude** or **Codex** to find chats by app. You can group chats across apps. [Claude Code status](docs/guide.md#claude-code-chats) works without installing hooks. Activity cards, approval notifications, and the project dock remain specific to Codex.
 
-Threads follow the last message you sent. Opening a Claude chat leaves its position and archive status unchanged. Regular Claude chats have no live status badge. The narrow board puts the newest thread at the bottom, just above the usage ring and **New Group**. Expand **Older** to see history above the recent threads. The wide board and menu bar show the newest thread first. A group takes the position of its newest thread. Replies and approval requests update the badges without changing the order.
+Threads follow the last message you sent. Opening a Claude chat leaves its position and archive status unchanged. Regular Claude chats have no live status badge. The narrow board puts the newest thread at the bottom, just above the [usage rings](docs/guide.md#usage-rings) and **New Group**. Expand **Older** to see history above the recent threads. The wide board and menu bar show the newest thread first. A group takes the position of its newest thread. Replies and approval requests update the badges without changing the order.
 
 <p align="center">
   <img src="docs/screenshots/wide-board.png" width="592" alt="Wide board with expanded groups and sample threads marked Running, Review request, Finished, and Needs input">
