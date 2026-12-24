@@ -67,19 +67,53 @@ struct ActivityTests {
             "heatmap matches local calendar label")
     }
 
+    private func log(_ time: String, _ value: Int, reset: Int = 604800, limit: String = "codex") -> String {
+        #"{"timestamp":"1970-01-\#(time)Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"\#(limit)","secondary":{"window_minutes":10080,"used_percent":\#(value),"resets_at":\#(reset)}}}}"#
+    }
+
     @Test func weeklyHistory() {
-        let start = Date(timeIntervalSince1970: 86400)
-        let now = start.addingTimeInterval(3600)
-        var history = WeeklyHistory(reset: Date(timeIntervalSince1970: 604800))
-        func log(_ time: String, _ value: Int, reset: Int = 604800, limit: String = "codex") -> String {
-            #"{"timestamp":"1970-01-02T\#(time)Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"\#(limit)","secondary":{"window_minutes":10080,"used_percent":\#(value),"resets_at":\#(reset)}}}}"#
-        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        var history = WeeklyHistory(reset: Date(timeIntervalSince1970: 604800), calendar: calendar)
         let rows = [
-            "bad JSON", log("00:40:00.015", 12), log("00:15:00", 10), log("00:45:00", 99, reset: 123),
-            log("00:46:00", 97, limit: "other"), log("00:47:00", 101), log("01:00:00", 13), log("01:01:00", 14),
+            "bad JSON", log("02T01:00:00", 13), log("02T00:40:00.015", 12), log("02T00:15:00", 10),
+            log("02T01:00:01", 99, reset: 123), log("02T01:00:02", 97, limit: "other"),
+            log("02T01:00:03", 101), log("02T01:01:00", 14),
+        ]
+        history.consume(Data(rows.joined(separator: "\n").utf8), through: Date(timeIntervalSince1970: 90003))
+        let days = history.days(through: Date(timeIntervalSince1970: 172800), used: 17)
+        #expect(days.map(\.used) == [nil, 3, 4, nil, nil, nil, nil])
+        #expect(days[1].partial && !days[2].partial, "do not charge the missing first day to the second")
+    }
+
+    @Test func weeklyUsageByLocalDay() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: -8 * 3600)!
+        // The window starts at 12:30 local time. Both sides of midnight share a reset-relative hour.
+        let reset = 604800 + 20 * 3600 + 1800
+        var history = WeeklyHistory(reset: Date(timeIntervalSince1970: Double(reset)), calendar: calendar)
+        let now = Date(timeIntervalSince1970: 3 * 86400 + 12 * 3600)
+        let rows = [
+            log("01T20:30:00", 2, reset: reset), log("02T07:59:00", 8, reset: reset),
+            log("02T08:00:00", 11, reset: reset), log("02T21:00:00", 14, reset: reset),
+            log("03T14:00:00", 14, reset: reset), log("04T09:00:00", 15, reset: reset),
         ]
         history.consume(Data(rows.joined(separator: "\n").utf8), through: now)
-        #expect(history.samples.map(\.used) == [12, 13], "latest per hour for this reset and limit only")
+        let days = history.days(through: now, used: 19)
+        #expect(days.map(\.used) == [8, 6, 0, 5, nil, nil, nil, nil])
+        #expect(days.compactMap(\.used).reduce(0, +) == 19)
+        #expect(days[0].date == Date(timeIntervalSince1970: 8 * 3600))
+        #expect(history.days(through: history.reset, used: 19).isEmpty)
+    }
+
+    @Test func weeklyUsageWithoutHistory() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let history = WeeklyHistory(reset: Date(timeIntervalSince1970: 604800), calendar: calendar)
+        let first = history.days(through: Date(timeIntervalSince1970: 3600), used: 4)
+        #expect(first.map(\.used) == [4, nil, nil, nil, nil, nil, nil])
+        let later = history.days(through: Date(timeIntervalSince1970: 90000), used: 17)
+        #expect(later.allSatisfy { $0.used == nil }, "a weekly total alone cannot tell us how much was used today")
     }
 
     @Test func usageLimits() throws {

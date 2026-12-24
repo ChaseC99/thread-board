@@ -214,7 +214,7 @@ private struct ActivityCarousel: View {
                     }
                 case .weekly:
                     if let week {
-                        PlanCard(week: week, now: now, samples: history?.reset == week.reset ? history?.samples ?? [] : [])
+                        PlanCard(week: week, now: now, history: history?.reset == week.reset ? history : nil)
                     } else {
                         CardStatus(page: page, loading: d.usageBusy)
                     }
@@ -412,25 +412,17 @@ private struct MessageBins: View {
 private struct PlanCard: View {
     let week: UsageWindow
     let now: Date
-    let samples: [WeeklyHistory.Sample]
+    let history: WeeklyHistory?
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         let used = 100 - week.remaining
         let color = scheme == .dark ? Ink.sky : Color.blue
-        let reset = week.reset.map { "Resets " + $0.formatted(.dateTime.weekday().hour().minute()) } ?? ""
-        CardTitle(page: .weekly, detail: reset)
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Metric(number: "\(used)%", caption: "used")
-            Spacer(minLength: 0)
-            if let elapsed = week.elapsed(now) {
-                Text("\(Int((elapsed * 100).rounded()))% of week elapsed").font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
-            }
-        }.padding(.top, 8)
-        if let start = samples.first?.date, now.timeIntervalSince(start) >= 60 {
-            PlanGraph(points: samples.filter { $0.date < now } + [.init(date: now, used: Double(used))],
-                      start: start, now: now, color: color)
-                .frame(height: 102).padding(.top, 11)
+        CardTitle(page: .weekly, detail: "\(used)% used")
+        let readings = history ?? week.reset.map { WeeklyHistory(reset: $0) }
+        let days = readings?.days(through: now, used: used) ?? []
+        if !days.isEmpty {
+            PlanBars(days: days, now: now, color: color)
+                .frame(height: 134).padding(.top, 17)
         } else {
             ProgressView(value: Double(used), total: 100).tint(color).padding(.top, 24)
             Text("\(week.remaining)% remaining").font(.callout).foregroundStyle(.secondary).padding(.top, 7)
@@ -438,55 +430,49 @@ private struct PlanCard: View {
     }
 }
 
-private struct PlanGraph: View {
-    let points: [WeeklyHistory.Sample]
-    let start: Date
+private struct PlanBars: View {
+    let days: [WeeklyHistory.Day]
     let now: Date
     let color: Color
+
     var body: some View {
-        Canvas { ctx, size in
-            let width = size.width - 32, top = 7.0, bottom = size.height - 24
-            let duration = now.timeIntervalSince(start)
-            let peak = points.map(\.used).max() ?? 0
-            let step: Double = peak > 60 ? 25 : peak > 30 ? 20 : 10
-            let ceiling = min(100, max(3, ceil(peak / step)) * step)
-            func y(_ value: Double) -> Double { bottom - (bottom - top) * value / ceiling }
-            func label(_ text: String, _ x: Double, _ y: Double, _ anchor: UnitPoint) {
-                ctx.draw(Text(verbatim: text).font(.caption.weight(.medium)).foregroundStyle(.secondary),
-                         at: .init(x: x, y: y), anchor: anchor)
-            }
-            for value in stride(from: 0, through: ceiling, by: step) {
-                ctx.fill(Path(CGRect(x: 0, y: y(value), width: width, height: 0.6)), with: .color(.primary.opacity(0.14)))
-                label("\(Int(value))%", size.width, y(value), .trailing)
-            }
-            var previous: CGPoint?
-            for (i, sample) in points.enumerated() {
-                let x = 4 + (width - 8) * sample.date.timeIntervalSince(start) / duration
-                let point = CGPoint(x: x, y: y(sample.used))
-                // Preserve gaps when Codex hasn't recorded samples for several hours.
-                if let previous, sample.date.timeIntervalSince(points[i - 1].date) < 8100 {
-                    var path = Path()
-                    path.move(to: previous)
-                    path.addLine(to: point)
-                    ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
-                    path.addLine(to: CGPoint(x: x, y: bottom))
-                    path.addLine(to: CGPoint(x: previous.x, y: bottom))
-                    path.closeSubpath()
-                    ctx.fill(path, with: .linearGradient(Gradient(colors: [color.opacity(0.26), color.opacity(0.01)]),
-                                                         startPoint: .init(x: 0, y: top), endPoint: .init(x: 0, y: bottom)))
+        let peak = max(1, days.compactMap(\.used).max() ?? 0)
+        HStack(spacing: 0) {
+            ForEach(days) { day in
+                let today = Calendar.current.isDate(day.date, inSameDayAs: now)
+                let future = day.date > now
+                let label = Text(day.date, format: .dateTime.weekday(.wide).month().day())
+                let detail: Text = if let used = day.used {
+                    day.partial ? Text("\(label) · At least \(used)% of weekly plan used")
+                                : Text("\(label) · \(used)% of weekly plan used")
+                } else {
+                    label
                 }
-                previous = point
-                let r = i == points.count - 1 ? 3.6 : 1.8
-                ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: point.y - r, width: 2 * r, height: 2 * r)), with: .color(color))
+                VStack(spacing: 6) {
+                    GeometryReader { geo in
+                        if let used = day.used {
+                            let height = max(0, geo.size.height - 16) * CGFloat(used) / CGFloat(peak)
+                            VStack(spacing: 4) {
+                                Text(day.partial ? "≥\(used)%" : "\(used)%")
+                                    .foregroundStyle(today ? color : .primary.opacity(0.74))
+                                UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
+                                    .fill(color.opacity(today ? 1 : 0.48))
+                                    .frame(width: geo.size.width * 0.6, height: height)
+                            }
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
+                        }
+                    }
+                    .overlay(alignment: .bottom) { Divider() }
+                    Text(day.date, format: .dateTime.weekday(.abbreviated))
+                        .foregroundStyle(today ? color : .secondary).opacity(future ? 0.65 : 1)
+                }
+                .font(.caption.weight(today ? .bold : .medium)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore).accessibilityLabel(detail)
+                .help(detail)
             }
-            let middle = start.addingTimeInterval(duration / 2)
-            let long = !Calendar.current.isDate(start, inSameDayAs: now)
-            label(start.formatted(long ? .dateTime.weekday().hour() : .dateTime.hour().minute()), 0, bottom + 16, .leading)
-            label(middle.formatted(long ? .dateTime.weekday().hour() : .dateTime.hour().minute()), width / 2, bottom + 16, .center)
-            label("Now", width, bottom + 16, .trailing)
         }
-        .accessibilityLabel("Weekly usage from \(start, format: .dateTime.weekday().hour().minute()) to now")
-        .help("Weekly usage recorded in recent local Codex sessions. Gaps indicate missing readings.")
     }
 }
 

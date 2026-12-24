@@ -218,9 +218,15 @@ struct TokenActivity: Decodable {
 
 struct WeeklyHistory {
     static let interval: TimeInterval = 7 * 86400
-    struct Sample {
+    struct Day: Identifiable {
+        var id: Date { date }
         let date: Date
-        let used: Double
+        let used: Int?
+        let partial: Bool
+    }
+    private struct Sample {
+        let date: Date
+        let used: Int
     }
     private struct Event: Decodable {
         struct Payload: Decodable {
@@ -240,9 +246,38 @@ struct WeeklyHistory {
     }
 
     let reset: Date
-    private var hourly = [Int: Sample]()
-    init(reset: Date) { self.reset = reset }
-    var samples: [Sample] { hourly.values.sorted { $0.date < $1.date } }
+    private let calendar: Calendar
+    private var readings = [Date: (first: Sample, last: Sample)]()
+
+    init(reset: Date, calendar: Calendar = .current) {
+        self.reset = reset
+        self.calendar = calendar
+    }
+
+    func days(through now: Date, used: Int) -> [Day] {
+        let start = reset.addingTimeInterval(-Self.interval)
+        guard start <= now, now < reset else { return [] }
+        let today = calendar.startOfDay(for: now)
+        var date = calendar.startOfDay(for: start)
+        var previous: Int? = 0
+        var days = [Day]()
+        while date < reset {
+            let samples = readings[date]
+            let end = date == today ? used : samples?.last.used
+            // After a gap we can only attribute the increase seen within this day.
+            let baseline = previous ?? samples?.first.used
+            let partial = previous == nil && (baseline ?? 0) > 0
+            var increase: Int?
+            if let baseline, let end, !partial || end > baseline {
+                increase = max(0, end - baseline)
+            }
+            days.append(Day(date: date, used: increase, partial: partial))
+            previous = end
+            guard let next = calendar.dateInterval(of: .day, for: date)?.end else { break }
+            date = next
+        }
+        return days
+    }
 
     mutating func consume(_ data: Data, through now: Date) {
         let decoder = JSONDecoder()
@@ -259,12 +294,15 @@ struct WeeklyHistory {
                   let limits = event.payload.rate_limits, (limits.limit_id ?? "codex") == "codex",
                   let date = (try? iso.parse(event.timestamp)) ?? (try? Date.ISO8601FormatStyle().parse(event.timestamp)),
                   date <= now, date < reset, reset.timeIntervalSince(date) <= Self.interval else { continue }
-            let hour = Int((Self.interval - reset.timeIntervalSince(date)) / 3600)
             for case let window? in [limits.primary, limits.secondary] {
                 guard window.window_minutes == 10080, window.resets_at == reset.timeIntervalSince1970,
-                      let used = window.used_percent, (0...100).contains(used),
-                      hourly[hour].map({ $0.date < date }) ?? true else { continue }
-                hourly[hour] = Sample(date: date, used: used)
+                      let used = window.used_percent, (0...100).contains(used) else { continue }
+                let day = calendar.startOfDay(for: date)
+                let sample = Sample(date: date, used: Int(used.rounded()))
+                var pair = readings[day] ?? (first: sample, last: sample)
+                if date < pair.first.date { pair.first = sample }
+                if date > pair.last.date { pair.last = sample }
+                readings[day] = pair
             }
         }
     }

@@ -99,7 +99,7 @@ Thread Board saves small copies of your selected images in its local settings, u
 The narrow board uses the space above **Older** while it is collapsed. The carousel and shortcuts disappear when you expand history. The cards share the board’s recent thread list and keep their data and current selection in memory. Weekly history and token totals refresh only while their card is visible, at 15-minute intervals or on **⌘R**.
 
 - **Today** counts user messages and distinct chats since local midnight in the 30 most recent local chats on the current account. **Messages by project** shows the same activity by project. Both respect hidden projects and display names. The board reads up to 60 turns per chat and skips message content. A partial label indicates an incomplete read.
-- **Weekly plan** uses the current Codex percentage and reset time. When available, the graph uses weekly readings with the same reset from the last 4 MiB of each of up to 30 recent local session files. Gaps mark periods without readings. If the local format changes or history is unavailable, the card still shows the current allowance.
+- **Weekly plan** shows the percentage of your Codex allowance used so far at the top right. Each bar shows the share used that local day. Today is highlighted in blue and upcoming weekdays are dimmed. Hover over a weekday for the date and usage details. The card uses the current Codex total and readings with the same reset from the last 4 MiB of each of up to 30 recent local session files.
 - **Token activity** uses daily account totals and streaks supplied by Codex. Hover over a day to see its token count. The heatmap covers the current week and 16 preceding weeks. It can include activity outside this board.
 
 ## Update or remove
