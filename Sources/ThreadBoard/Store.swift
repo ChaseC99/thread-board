@@ -170,8 +170,11 @@ final class Desk {
         guard data[showsUsage: .claude], boardVisible, !claudeUsageBusy,
               force || -lastClaudeUsage.timeIntervalSinceNow >= 2 else { return }
         claudeUsageBusy = true
+        let support = file.deletingLastPathComponent()
         Task {
-            claudeUsage = await Task.detached(priority: .utility) { ClaudeUsage.read() }.value
+            claudeUsage = await Task.detached(priority: .utility) {
+                ClaudeUsage.read(calibrationDirectory: support)
+            }.value
             lastClaudeUsage = .now
             claudeUsageBusy = false
         }

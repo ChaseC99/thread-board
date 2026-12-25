@@ -8,21 +8,24 @@ extension UsageSource {
     }
 }
 
-// Both meters use the same scale. The weekly balance sets the length,
-// and the five-hour balance colors a fraction of that length from the end.
+// Both lengths are fractions of the full weekly allowance.
 struct UsageProgress {
     let remaining: CGFloat
     let tip: CGFloat
     let pace: Double?
 
-    init(window: UsageWindow?, fiveHour: UsageWindow?, date: Date) {
+    init(window: UsageWindow?, fiveHour: UsageWindow?, weeklyShare: Double? = nil, date: Date) {
         let valid = window?.reset.map { $0 > date } ?? true
         remaining = valid ? CGFloat(window?.remaining ?? 0) / 100 : 0
-        tip = (fiveHour?.reset.map { $0 > date } ?? true) ? CGFloat(fiveHour?.remaining ?? 0) / 100 : 0
+        if let fiveHour, fiveHour.reset.map({ $0 > date }) ?? true {
+            tip = min(remaining, CGFloat(weeklyShare ?? 0.10) * CGFloat(fiveHour.remaining) / 100)
+        } else {
+            tip = 0
+        }
         pace = valid ? window?.elapsed(date).map { 1 - $0 } : nil
     }
 
-    var tipStart: CGFloat { remaining * (1 - tip) }
+    var tipStart: CGFloat { remaining - tip }
 }
 
 struct UsageRing: View {
@@ -36,7 +39,7 @@ struct UsageRing: View {
     private var ink: AnyShapeStyle {
         let base = Color.primary.opacity(0.84)
         guard progress.tip > 0 else { return AnyShapeStyle(base) }
-        if progress.tip == 1 { return AnyShapeStyle(UsageSource.orange) }
+        if progress.tip == progress.remaining { return AnyShapeStyle(UsageSource.orange) }
         // Put the gradient seam in the unfilled track, away from both rounded caps.
         let gap = (1 - progress.remaining) / 2
         let join = gap + progress.tipStart

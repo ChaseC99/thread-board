@@ -7,6 +7,7 @@ import libzstd
 struct ClaudeUsage: Equatable {
     let weekly: UsageWindow?
     let fiveHour: UsageWindow?
+    let weeklyShare: Double?
 
     private struct History: Decodable {
         struct Sample: Decodable {
@@ -22,22 +23,41 @@ struct ClaudeUsage: Equatable {
     private struct Response: Decodable {
         struct Limit: Decodable {
             let utilization: Double
+            let utilization_precise: Double?
             let resets_at: String?
+
+            var reset: Date? {
+                guard let stamp = resets_at else { return nil }
+                return (try? Date(stamp, strategy: .iso8601))
+                    ?? (try? Date(stamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            }
         }
         let seven_day, five_hour: Limit?
+
+        func reading(at date: Date) -> ClaudeUsageCalibration.Reading? {
+            guard let week = seven_day, let session = five_hour, let weeklyReset = week.reset else { return nil }
+            let sessionReset = session.reset
+            guard session.resets_at == nil || sessionReset != nil else { return nil }
+            if let short = session.utilization_precise, let long = week.utilization_precise {
+                return .init(date: date, sessionReset: sessionReset, weeklyReset: weeklyReset,
+                             sessionUsed: short, weeklyUsed: long, precise: true)
+            }
+            return .init(date: date, sessionReset: sessionReset, weeklyReset: weeklyReset,
+                         sessionUsed: session.utilization, weeklyUsed: week.utilization, precise: false)
+        }
     }
 
     static func read(in directory: URL = home.appending(path: "Library/Application Support/Claude"),
-                     at now: Date = .now) -> ClaudeUsage? {
+                     at now: Date = .now, calibrationDirectory: URL? = nil) -> ClaudeUsage? {
         let historyURL = directory.appending(path: "plan-usage-history.json")
         guard let history = file(historyURL, limit: 1_048_576),
               let plan = try? JSONDecoder().decode(History.self, from: history.data),
               let sample = plan.samples.filter({ $0.date <= now }).max(by: { $0.t < $1.t }),
-              UUID(uuidString: sample.org) != nil else { return nil }
+              let organization = UUID(uuidString: sample.org) else { return nil }
 
         let cache = directory.appending(path: "Cache/Cache_Data")
         let queries = ["?via=plan&pace=1", "?cedar_ember=1&skip_spend=1", "?via=plan", "?pace=1", ""]
-        let latest = queries.compactMap { query -> (date: Date, value: Response)? in
+        let responses = queries.compactMap { query -> (date: Date, value: Response)? in
             let key = Data("1/0/https://claude.ai/api/organizations/\(sample.org)/usage\(query)".utf8)
             // Look up only this organization's usage entries, never scan the browser cache.
             let url = cache.appending(path: cacheName(key))
@@ -45,7 +65,8 @@ struct ClaudeUsage: Equatable {
                   let body = body(of: entry.data, key: key),
                   let value = try? JSONDecoder().decode(Response.self, from: body) else { return nil }
             return (entry.date, value)
-        }.max { $0.date < $1.date }
+        }.sorted { $0.date < $1.date }
+        let latest = responses.last
 
         func window(_ limit: Response.Limit?, _ historyUsed: Double?, minutes: Int) -> UsageWindow? {
             let recorded = latest?.date ?? .distantPast
@@ -56,9 +77,8 @@ struct ClaudeUsage: Equatable {
                   let used = useHistory ? historyUsed : limit?.utilization,
                   (0...100).contains(used) else { return nil }
             var reset: Date?
-            if let stamp = limit?.resets_at {
-                guard let end = (try? Date(stamp, strategy: .iso8601))
-                        ?? (try? Date(stamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) else { return nil }
+            if let limit, limit.resets_at != nil {
+                guard let end = limit.reset else { return nil }
                 // A newer history sample may belong to the next window.
                 if end > date {
                     guard end > now else { return nil }
@@ -70,7 +90,14 @@ struct ClaudeUsage: Equatable {
         let weekly = window(latest?.value.seven_day, sample.u.sd, minutes: 10080)
         let fiveHour = window(latest?.value.five_hour, sample.u.fh, minutes: 300)
         guard weekly != nil || fiveHour != nil else { return nil }
-        return ClaudeUsage(weekly: weekly, fiveHour: fiveHour)
+        // History-only samples lack reset times and cannot prove that two
+        // observations belong to the same windows.
+        let weeklyShare = calibrationDirectory.flatMap { directory in
+            ClaudeUsageCalibration.estimate(
+                from: responses.compactMap { $0.value.reading(at: $0.date) },
+                file: directory.appending(path: "claude-usage-\(organization.uuidString).json"), at: now)
+        }
+        return ClaudeUsage(weekly: weekly, fiveHour: fiveHour, weeklyShare: weeklyShare)
     }
 
     private static func file(_ url: URL, limit: Int) -> (date: Date, data: Data)? {

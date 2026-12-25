@@ -29,16 +29,20 @@ struct UsageButtons: View {
                 let fiveHour = d.claudeUsage?.fiveHour.flatMap { w in
                     w.reset.map { $0 <= date } == true ? nil : w
                 }
+                let codexProgress = UsageProgress(window: d.usage, fiveHour: nil, date: date)
+                let claudeProgress = UsageProgress(
+                    window: d.claudeUsage?.weekly, fiveHour: fiveHour,
+                    weeklyShare: d.claudeUsage?.weeklyShare, date: date)
                 HStack(spacing: 5) {
                     if showCodex {
-                        button(.codex, window: d.usage, fiveHour: nil, date: date)
+                        button(.codex, window: d.usage, fiveHour: nil, progress: codexProgress, date: date)
                             .onChange(of: d.boardVisible && d.online, initial: true) { d.checkUsage() }
                             .onChange(of: date) {
                                 if let reset = d.usage?.reset, reset <= date { d.checkUsage() }
                             }
                     }
                     if showClaude {
-                        button(.claude, window: d.claudeUsage?.weekly, fiveHour: fiveHour, date: date)
+                        button(.claude, window: d.claudeUsage?.weekly, fiveHour: fiveHour, progress: claudeProgress, date: date)
                             .onChange(of: d.boardVisible, initial: true) { d.checkClaudeUsage() }
                             .onChange(of: date) { d.checkClaudeUsage() }
                     }
@@ -49,6 +53,7 @@ struct UsageButtons: View {
                         let claude = selected == .claude
                         UsageDetail(
                             source: selected, window: claude ? d.claudeUsage?.weekly : d.usage,
+                            progress: claude ? claudeProgress : codexProgress,
                             fiveHour: claude ? fiveHour : nil, date: date, full: pinned != nil,
                             busy: claude ? d.claudeUsageBusy : d.usageBusy, allowed: claude ? nil : d.usageAllowed
                         )
@@ -69,8 +74,8 @@ struct UsageButtons: View {
         }
     }
 
-    private func button(_ source: UsageSource, window: UsageWindow?, fiveHour: UsageWindow?, date: Date) -> some View {
-        let progress = UsageProgress(window: window, fiveHour: fiveHour, date: date)
+    private func button(_ source: UsageSource, window: UsageWindow?, fiveHour: UsageWindow?,
+                        progress: UsageProgress, date: Date) -> some View {
         let summary = window?.countdown(date) ?? "Usage unavailable"
         return Button {
             if pinned == source { dismiss() }
@@ -137,6 +142,7 @@ private struct UsageDismissal: NSViewRepresentable {
 struct UsageDetail: View {
     let source: UsageSource
     let window: UsageWindow?
+    let progress: UsageProgress
     let fiveHour: UsageWindow?
     let date: Date
     let full: Bool
@@ -194,7 +200,7 @@ struct UsageDetail: View {
                     }
                     .geometryGroup()
                     if full {
-                        UsageBar(progress: UsageProgress(window: window, fiveHour: fiveHour, date: date))
+                        UsageBar(progress: progress)
                             .transition(labelTransition)
                     } else if time != nil {
                         Text("·").bold().opacity(0.46).padding(.horizontal, 6)
@@ -268,7 +274,7 @@ private struct UsageBar: View {
             Rectangle().fill(.tint)
                 .frame(width: width)
                 .overlay(alignment: .trailing) {
-                    Rectangle().fill(UsageSource.orange).frame(width: width * progress.tip)
+                    Rectangle().fill(UsageSource.orange).frame(width: geometry.size.width * progress.tip)
                 }
                 .clipShape(Capsule())
         }

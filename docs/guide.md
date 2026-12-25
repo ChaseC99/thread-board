@@ -54,9 +54,11 @@ Both usage rings appear in the bottom bar by default. In **Settings → Usage**,
 
 Hover over a logo for the remaining balance and countdown, or click it for the progress bar and reset date. The arc shows the weekly allowance left. The tick marks how much would remain at an even pace through the week. If Codex reports only a shorter limit, its ring and tick use that window.
 
-Claude's orange tip shows the fraction of the filled arc and progress bar left in the five-hour window. For example, if half the five-hour allowance remains, the last half of the filled portion is orange. The total length still shows the weekly balance. If the five-hour allowance runs out, the footer shows the reset countdown when available.
+Claude's orange tip estimates how much of the weekly allowance you can use before the five-hour limit. The arc and progress bar use the same weekly scale. Initially a full five-hour allowance covers 10% of that scale, so half covers 5%. The tip never extends past the remaining weekly balance. If the five-hour allowance runs out, the footer shows the reset countdown when available.
 
-Thread Board reads Claude Desktop's local `plan-usage-history.json` and cached usage responses for the most recently sampled organization. It checks while the board is visible and on refresh. The readings can lag behind Claude. Expired readings are hidden, and the tick appears only when a reset time is available. If a reading is missing, open Claude Desktop's usage settings, then press **⌘R** in Thread Board. Thread Board makes no request to Claude and stores no usage history.
+After three five-hour windows with enough consistent data, Thread Board estimates the ratio from changes in both percentages. It skips comparisons across resets and gives more weight to larger changes. It saves the baseline and latest readings plus up to 12 recent session changes per organization in `~/Library/Application Support/Agent Desk/`. The estimate excludes sessions older than 60 days.
+
+Thread Board reads Claude Desktop's local `plan-usage-history.json` and cached usage responses for the most recently sampled organization. It checks while the board is visible and on refresh. The readings can lag behind Claude. Expired readings are hidden, and the tick appears only when a reset time is available. If a reading is missing, open Claude Desktop's usage settings, then press **⌘R** in Thread Board. Thread Board makes no request to Claude.
 
 ## History and privacy
 
