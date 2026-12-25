@@ -36,9 +36,7 @@ private struct MenuBlocks: View {
                                     title: d.title(e), app: e.app, archived: b.archived,
                                     layout: .menu(weight: b.group == nil ? .semibold : .regular))
                                 Spacer(minLength: 4)
-                                Badge(phase: d.phase(e), check: d.checkmark(e))
-                            }.padding(.leading, b.group == nil ? 10 : 26).padding(.trailing, 7).frame(height: 26)
-                                .contentShape(Rectangle())
+                            }.padding(.leading, b.group == nil ? 10 : 26).frame(height: 26)
                         }
                         .help([d.title(e), d.project(e), e.app.rawValue].compactMap { $0 }.joined(separator: " · "))
                     }

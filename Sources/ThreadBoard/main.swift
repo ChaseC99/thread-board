@@ -15,6 +15,8 @@ import UserNotifications
         app.addItem(.separator())
         app.addItem(withTitle:"Quit Thread Board",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let edit=NSMenuItem();menu.addItem(edit);let em=NSMenu(title:"Edit");edit.submenu=em
+        em.addItem(withTitle:"Undo Archive",action:#selector(undoEdit),keyEquivalent:"z").target=self
+        em.addItem(.separator())
         for (name,key) in [("Cut","x"),("Copy","c"),("Paste","v"),("Select All","a")] {
             em.addItem(withTitle:name,action:NSSelectorFromString(name=="Select All" ? "selectAll:":name.lowercased()+":"),keyEquivalent:key)
         }
@@ -53,8 +55,27 @@ import UserNotifications
         guard window?.isKeyWindow==true, !(window.firstResponder is NSTextView) else {return []}
         return d.archivableSelection
     }
+    private var canUndoArchive: Bool {
+        guard let key = NSApp.keyWindow, !(key.firstResponder is NSTextView) else { return false }
+        return (key is TaskPanel || (key === window && d.selected != "settings")) && d.canUndoArchive
+    }
     func validateMenuItem(_ menuItem:NSMenuItem)->Bool {
-        menuItem.action != #selector(archiveSelected) || !archiveSelection.isEmpty
+        if menuItem.action == #selector(undoEdit) {
+            if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+                menuItem.title = editor.undoManager?.undoMenuItemTitle ?? "Undo"
+                return editor.undoManager?.canUndo == true
+            }
+            menuItem.title = "Undo Archive"
+            return canUndoArchive
+        }
+        return menuItem.action != #selector(archiveSelected) || !archiveSelection.isEmpty
+    }
+    @objc func undoEdit() {
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+            editor.undoManager?.undo()
+        } else if canUndoArchive {
+            d.undoArchive()
+        }
     }
     @objc func archiveSelected(){
         let ids=archiveSelection

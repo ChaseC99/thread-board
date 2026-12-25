@@ -241,21 +241,24 @@ struct ChatLabel: View {
 
 struct ChatRowHighlight: ViewModifier {
     let current: Bool
-    @State private var hovered = false
-    var selected = false
-    var compact = false
+    let hovered: Bool
+    let selected: Bool
+    let compact: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var fill: Color {
-        if selected { return .accentColor.opacity(0.21) }
+        if selected { return .accentColor.opacity(hovered ? 0.26 : 0.21) }
         if current { return .primary.opacity(hovered ? 0.17 : 0.13) }
-        guard hovered else { return .clear }
-        return compact ? .accentColor.opacity(0.14) : .primary.opacity(0.05)
+        return compact ? .accentColor.opacity(hovered ? 0.14 : 0) : .primary.opacity(hovered ? 0.07 : 0)
     }
 
     func body(content: Content) -> some View {
         content
-            .onHover { hovered = $0 }
-            .background(fill, in: RoundedRectangle(cornerRadius: compact ? 7 : 8))
+            .background {
+                RoundedRectangle(cornerRadius: compact ? 7 : 8)
+                    .fill(fill)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+            }
             .accessibilityValue(current ? Text("Current chat") : Text(""))
     }
 }

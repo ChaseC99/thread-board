@@ -595,16 +595,48 @@ final class Desk {
         guard !selection.isEmpty,selected != "done",selected != "settings" else {return []}
         return selection.intersection(blocks().filter{!$0.archived}.flatMap{$0.items.map(\.id)})
     }
-    func archive(_ ids:Set<String>){
-        var next=data
+    // One entry per user action. Keep only the fields archiving changes, since chats keep updating.
+    private var archiveHistory = [[(id: String, restoredAt: Double?)]]()
+
+    func archive(_ ids: Set<String>) {
+        var next = data
+        var changes = [(id: String, restoredAt: Double?)]()
         for id in ids {
-            guard let entry=next.tasks[id],next.done[id]==nil else {continue}
-            next.done[id]=entry.activity?.turn ?? ""
-            next.restoredAt?[id]=nil
+            guard let entry = next.tasks[id], next.done[id] == nil else { continue }
+            changes.append((id, next.restoredAt?[id]))
+            next.done[id] = entry.activity?.turn ?? ""
+            next.restoredAt?[id] = nil
         }
-        data=next
+        if !changes.isEmpty {
+            archiveHistory.append(changes)
+            data = next
+        }
         selection.subtract(ids)
     }
+
+    // A manual restore or a new message may already have undone part or all of a batch.
+    private var lastArchiveIndex: Int? {
+        archiveHistory.lastIndex { batch in
+            batch.contains { data.done[$0.id] != nil && data.tasks[$0.id] != nil }
+        }
+    }
+
+    var canUndoArchive: Bool { lastArchiveIndex != nil }
+
+    func undoArchive() {
+        guard let index = lastArchiveIndex else { return }
+        let changes = archiveHistory[index]
+        archiveHistory.removeSubrange(index...)
+        var next = data
+        for (id, restoredAt) in changes where next.done[id] != nil && next.tasks[id] != nil {
+            next.done[id] = nil
+            next.restoredAt?[id] = restoredAt
+            selection.remove(id)
+        }
+        data = next
+        scheduleDeadline()
+    }
+
     func restore(_ ids: Set<String>, resetAt time: Double? = Date.now.timeIntervalSince1970) {
         guard !ids.isEmpty else { return }
         var next = data

@@ -8,18 +8,33 @@ struct ChatRowButton<Label: View>: View {
     let action: () -> Void
     @ViewBuilder let label: () -> Label
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hovered = false
+
+    private var statusWidth: CGFloat { compact ? 32 : 38 }
+
+    private func rowLabel(hideBadge: Bool = false) -> some View {
+        label()
+            .padding(.trailing, statusWidth)
+            .overlay(alignment: .trailing) {
+                if !hideBadge {
+                    Badge(phase: d.phase(entry), check: d.checkmark(entry))
+                        .frame(width: statusWidth)
+                }
+            }
+            .contentShape(Rectangle())
+    }
 
     var body: some View {
         let selected = !compact && d.selection.contains(entry.id)
-        Button(action: action, label: label)
+        Button(action: action) { rowLabel(hideBadge: hovered) }
             .buttonStyle(.plain)
-            .modifier(ChatRowHighlight(current: d.isCurrent(entry), selected: selected, compact: compact))
+            .modifier(ChatRowHighlight(current: d.isCurrent(entry), hovered: hovered, selected: selected, compact: compact))
             .overlay {
                 ChatDragSource(click: action) { size, scale in
                     let ids = selected ? d.selection : [entry.id]
                     let payload = TaskDrop.pasteboardItem(ids, archived: archived, desk: d)
                     let item = NSDraggingItem(pasteboardWriter: payload)
-                    let preview = label()
+                    let preview = rowLabel()
                         .frame(width: size.width, height: size.height)
                         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                         .environment(\.colorScheme, colorScheme)
@@ -30,7 +45,46 @@ struct ChatRowButton<Label: View>: View {
                 }
                 .accessibilityHidden(true)
             }
+            // Keep the row action above the drag source so its click never opens the chat.
+            .overlay(alignment: .trailing) {
+                if hovered {
+                    ThreadActionButton(archived: archived, compact: compact) {
+                        if archived { d.restore([entry.id]) }
+                        else { d.archive([entry.id]) }
+                    }
+                    .frame(width: statusWidth)
+                }
+            }
+            .onHover { hovered = $0 }
             .contextMenu { Actions(d: d, e: entry, archived: archived, compact: compact) }
+    }
+}
+
+private struct ThreadActionButton: View {
+    let archived: Bool
+    let compact: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let size: CGFloat = compact ? 20 : 24
+        let shape = RoundedRectangle(cornerRadius: 5)
+        Button(action: action) {
+            Label(
+                archived ? "Restore thread" : "Archive thread",
+                systemImage: archived ? "arrow.uturn.backward" : "archivebox"
+            )
+                .labelStyle(.iconOnly)
+                .font(.callout.weight(.medium))
+                .frame(width: size, height: size)
+                .background(.primary.opacity(hovered ? 0.12 : 0), in: shape)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: hovered)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(archived ? "Restore thread" : "Archive thread (⌘Z to undo)")
     }
 }
 

@@ -42,9 +42,11 @@ In **Settings → Projects**, click the pin beside a project to keep it at the f
 - In **Settings → General**, turn **Dark Mode** on or off for the board and menu bar panel. Choose **Use System** to return to the default macOS appearance.
 - Press **⌘F** to search or **⌘R** to refresh recent Claude chats and the 30 most recent local coding sessions from each app.
 - **⌘-click** threads, then press **⌘G** to group them.
-- To archive locally, select one or more threads and press **⌘Delete** or drop them on **Older** or in the blank space on its side of the list. You can also drop them on **Archive** in the sidebar.
+- Hover over a recent thread on the board or in the menu bar and click the archive icon on the right. This archives just that thread locally.
+- To archive multiple threads, select them and press **⌘Delete** or drop them on **Older** or in the blank space on its side of the list. You can also drop them on **Archive** in the sidebar.
+- Press **⌘Z** on the board or in the menu bar panel to undo the last archive. Threads archived together return together, with their original inactivity timers.
 - Drag a recently archived thread back into the recent list to undo the archive. The original one-hour inactivity timer keeps running.
-- **Older** and **Archive** show the same threads. Right-click one and choose **Restore**, or send a message in its app to bring it back.
+- **Older** and **Archive** show the same threads. Hover over one and click the restore arrow to bring it back for another hour. You can also right-click it and choose **Restore** or send a message in its app.
 
 History works without hooks. For live activity and approval alerts, follow the [optional hook setup](docs/guide.md#live-activity). The [guide](docs/guide.md) also covers privacy and troubleshooting.
 

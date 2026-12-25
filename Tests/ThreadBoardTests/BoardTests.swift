@@ -689,6 +689,64 @@ final class BoardTests {
         #expect(board.data.done.isEmpty && board.blocks().allSatisfy { !$0.archived }, "restore a selection")
     }
 
+    @Test func undoArchiveReversesOneActionAtATime() {
+        let a = Entry(id: "a", title: "A", path: "/a", updated: 60)
+        let b = Entry(id: "b", title: "B", path: "/b", updated: 80)
+        board.ingest([a, b, other])
+        #expect(!board.canUndoArchive)
+        board.archive([other.id])
+        board.archive([a.id, b.id, other.id, "missing"])
+        board.archive([a.id, "missing"])
+        #expect(board.canUndoArchive)
+        #expect(!Desk(support: root).canUndoArchive, "Undo history belongs to this session")
+
+        board.data.aliases[a.id] = "Renamed"
+        board.undoArchive()
+        #expect(board.data.done == [other.id: "1"])
+        #expect(board.title(a) == "Renamed")
+        #expect(Desk(support: root).data == board.data)
+        #expect(board.canUndoArchive)
+
+        board.undoArchive()
+        #expect(board.data.done.isEmpty && !board.canUndoArchive)
+        #expect(board.data.restoredAt == nil, "Undo does not grant a new hour")
+    }
+
+    @Test func undoArchiveKeepsPriorDeadlinesAndSkipsRestoredChats() {
+        board.now = 5000
+        let recent = Entry(id: "recent", title: "Recent", path: "/a", updated: 4900)
+        var active = Entry(id: "active", title: "Active", path: "/b", updated: 4900)
+        board.ingest([other, recent, active])
+        board.restore([other.id], resetAt: 1401)
+        board.archive([other.id, recent.id])
+        board.restore([recent.id], resetAt: 4990)
+        board.archive([active.id])
+        active.lastPromptAt = 4999
+        board.ingest([active])
+
+        board.undoArchive()
+        #expect(!board.canUndoArchive && board.data.done.isEmpty)
+        #expect(board.data.restoredAt == [other.id: 1401, recent.id: 4990])
+        #expect(board.data.tasks[active.id]?.lastPromptAt == 4999)
+        #expect(board.blocks().allSatisfy { !$0.archived })
+        board.now = 5001
+        #expect(board.blocks().filter(\.archived).flatMap(\.items) == [other])
+    }
+
+    @Test func archiveSpaceWithoutStatusBadge() {
+        _ = NSApplication.shared
+        let chat = Entry(id: Entry.chatPrefix + "sample", title: other.title, path: "", updated: board.now)
+        for compact in [false, true] {
+            func width(_ entry: Entry) -> CGFloat {
+                let row = ChatRowButton(d: board, entry: entry, archived: false, compact: compact, action: {}) {
+                    Text(entry.title)
+                }
+                return NSHostingView(rootView: row).fittingSize.width
+            }
+            #expect(width(chat) == width(other), "Chats without a badge still need room for the archive button")
+        }
+    }
+
     @Test func narrowRowDragArea() throws {
         _ = NSApplication.shared
         var active = other

@@ -101,12 +101,11 @@ struct MainView: View {
                     title: d.title(e), app: e.app, archived: b.archived,
                     layout: .board(project: d.project(e), font: small ? .caption : .callout))
                 Spacer(minLength: 2)
-                if phase != .untracked {
-                    if !small { Text(phase.label).foregroundStyle(.secondary).font(.callout).lineLimit(1).fixedSize() }
-                    Badge(phase: phase, check: d.checkmark(e)).padding(.trailing, 10)
+                if !small && phase != .untracked {
+                    Text(phase.label).foregroundStyle(.secondary).font(.callout).lineLimit(1).fixedSize()
                 }
             }.padding(.leading, (b.group != nil ? 16 : 0) + (small ? 6 : 10)).padding(.vertical, small ? 6 : 9)
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .help((e.isClaudeChat ? d.title(e) : d.title(e) + " · " + phase.label + "\n" + e.path)
               + "\nClick to open in \(e.app.rawValue) · ⌘-click to select")
