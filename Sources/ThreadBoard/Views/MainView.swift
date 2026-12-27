@@ -144,7 +144,7 @@ struct MainView: View {
         if let g = b.group { groupCard(b, g, small) } else if let e = b.items.first { row(e, small, b) }
     }
 
-    func tasks(_ small: Bool, blocks: [TaskBlock]) -> some View {
+    func tasks(_ small: Bool, blocks: [TaskBlock], suggestions: [ProjectShortcut]) -> some View {
         let current = d.selected == "done" ? blocks : blocks.filter { !$0.archived }
         let turns = d.activeTurns(in: current)
         let aged = blocks.filter(\.archived)
@@ -219,12 +219,14 @@ struct MainView: View {
                 }
             Divider()
             HStack(spacing: 5) {
-                if small { UsageButtons(d: d, leading: true) } else { SettingsButton(d: d) }
-                if !d.online { Text("Codex history unavailable").lineLimit(1) }
-                Spacer(minLength: 2)
-                if d.trusted < 5 { Button("Hooks") { d.selected = "settings" }.buttonStyle(.link) }
-                if !small { Text("\(blocks.reduce(0){$0+$1.items.count}) tasks").lineLimit(1) }
-                if small { NewGroupButton(d: d).foregroundStyle(.primary) } else { UsageButtons(d: d) }
+                if small {
+                    TaskSearch(d: d, small: true, suggestions: suggestions)
+                } else {
+                    SettingsButton(d: d)
+                    BoardStatus(d: d)
+                    Text("\(blocks.reduce(0){$0+$1.items.count}) tasks").lineLimit(1)
+                    UsageButtons(d: d)
+                }
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 11).padding(.vertical, 5).zIndex(1)
         }
         .task(id: turns) { await d.watchRequests(turns) }
@@ -234,13 +236,14 @@ struct MainView: View {
         GeometryReader { geo in
             let small = geo.size.width < 650
             let blocks = d.selected == "settings" ? [] : d.blocks(newestLast: small)
+            let suggestions = d.projectSuggestions(in: blocks)
             HStack(spacing: 0) {
                 if !small {
                     sidebar
                     Divider()
                 }
                 VStack(spacing: 0) {
-                    TaskHeader(d: d, small: small, suggestions: d.projectSuggestions(in: blocks))
+                    TaskHeader(d: d, small: small, suggestions: suggestions)
                         .zIndex(1)
                     Divider()
                     if !d.error.isEmpty {
@@ -253,19 +256,29 @@ struct MainView: View {
                     if d.selected == "settings" {
                         SettingsView(d: d)
                     } else {
-                        tasks(small, blocks: blocks)
+                        tasks(small, blocks: blocks, suggestions: suggestions)
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.frame(minWidth: 280, minHeight: 320)
             .onChange(of: d.selected) {
                 resetSelection()
-                showOlder = false
+                showOlder = !d.search.isEmpty
             }
             .onChange(of: d.search) {
                 resetSelection()
                 showOlder = !d.search.isEmpty
             }
             .onChange(of: showOlder) { resetSelection() }
+    }
+}
+
+struct BoardStatus: View {
+    let d: Desk
+
+    var body: some View {
+        if !d.online { Text("Codex history unavailable").lineLimit(1) }
+        Spacer(minLength: 2)
+        if d.trusted < 5 { Button("Hooks") { d.selected = "settings" }.buttonStyle(.link) }
     }
 }

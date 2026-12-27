@@ -263,28 +263,46 @@ struct ChatRowHighlight: ViewModifier {
     }
 }
 
-// Observe only this app while expanded. Let clicks outside continue to their target.
+// Let clicks outside continue to their target.
 struct OverlayDismissal: NSViewRepresentable {
+    enum Mode { case popover, search }
+    var mode: Mode = .popover
+    var onEscape: (() -> Void)?
     let dismiss: () -> Void
-    class Anchor: NSView {
+    final class Anchor: NSView {
         var monitor: Any?
+        var outsideMonitor: Any?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func isOutside(_ point: NSPoint, in window: NSWindow?) -> Bool {
+            window !== self.window || !bounds.contains(convert(point, from: nil))
+        }
     }
 
     func makeNSView(context: Context) -> Anchor {
         let anchor = Anchor()
-        anchor.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) {
+        var clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if mode == .search {
+            anchor.outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { _ in dismiss() }
+            // Let the clicked control finish its action before dismissing search.
+            clicks = [.leftMouseUp, .rightMouseDown, .otherMouseDown]
+        }
+        anchor.monitor = NSEvent.addLocalMonitorForEvents(matching: clicks.union(.keyDown)) {
             [weak anchor] event in
             guard let anchor else { return event }
             if event.type == .keyDown {
-                if event.keyCode == 53 {
-                    dismiss()
+                if event.keyCode == 53, event.window === anchor.window {
+                    (onEscape ?? dismiss)()
                     return nil
                 }
-            } else if event.window !== anchor.window
-                || !anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil))
-            {
-                dismiss()
+            } else if anchor.isOutside(event.locationInWindow, in: event.window) {
+                if event.type == .leftMouseUp {
+                    DispatchQueue.main.async { [weak anchor] in
+                        if anchor?.monitor != nil { dismiss() }
+                    }
+                } else {
+                    dismiss()
+                }
             }
             return event
         }
@@ -295,6 +313,8 @@ struct OverlayDismissal: NSViewRepresentable {
 
     static func dismantleNSView(_ view: Anchor, coordinator: ()) {
         if let monitor = view.monitor { NSEvent.removeMonitor(monitor) }
+        if let monitor = view.outsideMonitor { NSEvent.removeMonitor(monitor) }
         view.monitor = nil
+        view.outsideMonitor = nil
     }
 }

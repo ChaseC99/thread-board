@@ -50,7 +50,7 @@ Claude may take time to cache a new message. If the local cache is missing or un
 
 ## Usage rings
 
-Both usage rings appear in the bottom bar by default. In **Settings → Usage**, turn off Codex, Claude, or both. Thread Board remembers your choices across launches. The switches affect only the bottom bar.
+Both usage rings appear in the bottom bar by default. On the narrow board, search uses the full bar and the rings return when you close search. In **Settings → Usage**, turn off Codex, Claude, or both. Thread Board remembers your choices across launches. The switches affect only the bottom bar.
 
 Hover over a logo for the remaining balance and countdown, or click it for the progress bar and reset date. The arc shows the weekly allowance left. The tick marks how much would remain at an even pace through the week. If Codex reports only a shorter limit, its ring and tick use that window.
 

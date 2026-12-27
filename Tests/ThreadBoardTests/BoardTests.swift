@@ -376,6 +376,54 @@ final class BoardTests {
         #expect(suggestions("map") == ["atlas"])
     }
 
+    @Test func outsideClickOnlyDismissesEmptyUnfilteredSearch() {
+        let search = TaskSearch(d: board, small: true, suggestions: [])
+        #expect(search.canDismissOnOutsideClick)
+        board.search.text = "map"
+        #expect(!search.canDismissOnOutsideClick)
+        board.search = BoardSearch(project: "atlas")
+        #expect(!search.canDismissOnOutsideClick)
+
+        let group = Folder(name: "Maps")
+        board.data.groups = [group]
+        board.search.project = nil
+        #expect(search.canDismissOnOutsideClick)
+        for scope in ["loose", "done", group.id] {
+            board.selectSearchScope(scope)
+            #expect(!search.canDismissOnOutsideClick)
+        }
+        board.selectSearchScope("all")
+        #expect(search.canDismissOnOutsideClick)
+    }
+
+    @Test func changingSearchScopeKeepsTheProjectAndQuery() {
+        let group = Folder(name: "Maps")
+        board.data.groups = [group]
+        for (id, title, project) in [
+            ("inGroup", "Tile cache", "atlas"), ("loose", "Tile size", "atlas"),
+            ("older", "Tile colors", "atlas"), ("otherProject", "Tile cache", "notes"),
+            ("otherTitle", "Login", "atlas")
+        ] {
+            board.data.ingest(Entry(id: id, title: title, path: "/work/" + project, updated: 90))
+        }
+        board.data.move(["inGroup"], to: group.id)
+        board.archive(["older"])
+        let query = BoardSearch(text: "tile", project: "atlas")
+        board.search = query
+
+        func matches(_ scope: String) -> Set<String> {
+            board.selectSearchScope(scope)
+            #expect(board.selected == scope && board.search == query)
+            return Set(board.blocks().flatMap(\.items).map(\.id))
+        }
+        #expect(matches(group.id) == ["inGroup"])
+        #expect(matches("loose") == ["loose", "older"])
+        #expect(matches("done") == ["older"])
+        #expect(matches("all") == ["inGroup", "loose", "older"])
+        board.selected = "settings"
+        #expect(board.search.isEmpty)
+    }
+
     @Test func selectedProjectFiltersByFolderAndAllowsMoreText() {
         let first = Entry(id: "first", title: "Login", path: "/work/map", updated: 5)
         let second = Entry(id: "second", title: "Share", path: "/copy/map", updated: 6)

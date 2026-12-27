@@ -206,8 +206,18 @@ final class Desk {
     var trusted = -1
     var error=""
     var online = false
-    var selected = "all" {
-        didSet { if selected != oldValue { search = BoardSearch() } }
+    private var listID = "all"
+    var selected: String {
+        get { listID }
+        set {
+            guard listID != newValue else { return }
+            listID = newValue
+            search = BoardSearch()
+        }
+    }
+    // Changing scope refines the current query. Sidebar navigation starts a new one.
+    func selectSearchScope(_ id: String) {
+        listID = id
     }
     var selection=Set<String>()
     var search = BoardSearch()
