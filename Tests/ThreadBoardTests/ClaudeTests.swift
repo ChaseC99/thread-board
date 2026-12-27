@@ -73,7 +73,11 @@ final class ClaudeTests {
         desk.data.groups = [group]
         desk.data.move([id, codex.id], to: group.id)
         #expect(desk.blocks(menu: true).first?.items.count == 2)
-        desk.query = "claude"
+        desk.search.text = "claude"
+        #expect(desk.blocks().first?.items == [row])
+        desk.search.text = "sha"
+        #expect(desk.projectSuggestions(in: desk.blocks()).map(\.key) == ["Shared"])
+        desk.search = BoardSearch(project: "Shared")
         #expect(desk.blocks().first?.items == [row])
         let saved = try String(contentsOf: desk.file, encoding: .utf8)
         #expect(!saved.contains("never persist this"))

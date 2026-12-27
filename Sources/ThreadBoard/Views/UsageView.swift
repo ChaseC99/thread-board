@@ -64,7 +64,7 @@ struct UsageButtons: View {
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: pinned != nil || hover != nil)
                 .background {
-                    if pinned != nil { UsageDismissal(dismiss: dismiss) }
+                    if pinned != nil { OverlayDismissal(dismiss: dismiss) }
                 }
             }
             .onChange(of: d.boardVisible) { if !d.boardVisible { dismiss() } }
@@ -100,42 +100,6 @@ struct UsageButtons: View {
             if pinned == source { pinned = nil }
             if hover == source { hover = nil }
         }
-    }
-}
-
-// Observe only this app while expanded. Let clicks outside continue to their target.
-private struct UsageDismissal: NSViewRepresentable {
-    let dismiss: () -> Void
-    class Anchor: NSView {
-        var monitor: Any?
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-
-    func makeNSView(context: Context) -> Anchor {
-        let anchor = Anchor()
-        anchor.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) {
-            [weak anchor] event in
-            guard let anchor else { return event }
-            if event.type == .keyDown {
-                if event.keyCode == 53 {
-                    dismiss()
-                    return nil
-                }
-            } else if event.window !== anchor.window
-                || !anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil))
-            {
-                dismiss()
-            }
-            return event
-        }
-        return anchor
-    }
-
-    func updateNSView(_ view: Anchor, context: Context) {}
-
-    static func dismantleNSView(_ view: Anchor, coordinator: ()) {
-        if let monitor = view.monitor { NSEvent.removeMonitor(monitor) }
-        view.monitor = nil
     }
 }
 

@@ -40,7 +40,8 @@ The [project dock](docs/guide.md#project-dock) below the app shortcuts shows up 
 In **Settings → Projects**, click the pin beside a project to keep it at the front of the dock. Pinned projects appear in the order you pin them. The dock fills the remaining spaces with your most recently messaged projects, sorted alphabetically by display name. Click the project icon, name, or pencil to open the same editor.
 
 - In **Settings → General**, turn **Dark Mode** on or off for the board and menu bar panel. Choose **Use System** to return to the default macOS appearance.
-- Press **⌘F** to search or **⌘R** to refresh recent Claude chats and the 30 most recent local coding sessions from each app.
+- Press **⌘F** and type part of a project’s display name or folder name. Click a suggestion or use **↑** and **↓** to highlight one and press **Return** to filter the list. Keep typing to search within that project. To remove the filter, press **Delete** with the search field empty or click the **×** on the project name.
+- Press **⌘R** to refresh recent Claude chats and the 30 most recent local coding sessions from each app.
 - **⌘-click** threads, then press **⌘G** to group them.
 - Hover over a recent thread on the board or in the menu bar and click the archive icon on the right. This archives just that thread locally.
 - To archive multiple threads, select them and press **⌘Delete** or drop them on **Older** or in the blank space on its side of the list. You can also drop them on **Archive** in the sidebar.

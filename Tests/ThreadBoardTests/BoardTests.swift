@@ -348,6 +348,60 @@ final class BoardTests {
         #expect(!FileManager.default.fileExists(atPath: folder.path), "Codex resolves the folder, not Thread Board")
     }
 
+    @Test func projectSuggestionsFollowTheCurrentList() {
+        let loose = URL.documentsDirectory.appending(path: "Codex/2026-12-23/map").path
+        let paths = ["/a/map-kit", "/b/map-kit", "/a/atlas", "/a/roadmap", "/a/map-hidden", "/map/tools", loose]
+        board.ingest(paths.map { Entry(id: $0, title: "Map notes", path: $0, updated: 90) })
+        board.data.projects = ["atlas": "Map Editor", "map-kit": "Map Editor", "roadmap": "A Roadmap"]
+        board.data.hidden = ["map-hidden"]
+        let group = Folder(name: "Maps")
+        board.data.groups = [group]
+        board.data.move(["/a/roadmap", "/a/atlas"], to: group.id)
+        board.archive(["/a/atlas"])
+
+        func suggestions(_ text: String) -> [String] {
+            board.search.text = text
+            return board.projectSuggestions(in: board.blocks()).map(\.key)
+        }
+        #expect(suggestions("  ").isEmpty)
+        #expect(suggestions("notes").isEmpty)
+        #expect(suggestions("  MaP ") == ["atlas", "map-kit", "roadmap"])
+        #expect(suggestions("EDITOR") == ["atlas", "map-kit"])
+        #expect(suggestions("kit") == ["map-kit"])
+        board.selected = group.id
+        #expect(suggestions("map") == ["atlas", "roadmap"])
+        board.selected = "loose"
+        #expect(suggestions("map") == ["map-kit"])
+        board.selected = "done"
+        #expect(suggestions("map") == ["atlas"])
+    }
+
+    @Test func selectedProjectFiltersByFolderAndAllowsMoreText() {
+        let first = Entry(id: "first", title: "Login", path: "/work/map", updated: 5)
+        let second = Entry(id: "second", title: "Share", path: "/copy/map", updated: 6)
+        let unrelated = Entry(id: "other", title: "Login to Atlas", path: "/work/map-kit", updated: 10_000)
+        board.ingest([first, second, unrelated])
+        board.data.projects = ["map": "Atlas", "map-kit": "Atlas"]
+        let group = Folder(name: "Map")
+        board.data.groups = [group]
+        board.data.move([first.id, unrelated.id], to: group.id)
+        board.now = 10_000
+
+        board.search = BoardSearch(project: "map")
+        let blocks = board.blocks()
+        #expect(blocks.map(\.items) == [[first], [second]])
+        #expect(blocks.map(\.archived) == [false, true], "the active group stays recent")
+        #expect(board.blocks(menu: true).flatMap(\.items).count == 3)
+        board.search.text = "login"
+        #expect(board.blocks().flatMap(\.items) == [first])
+        #expect(board.projectSuggestions(in: board.blocks()).isEmpty)
+        board.search.project = nil
+        #expect(board.blocks().flatMap(\.items) == [first, unrelated])
+        board.search = BoardSearch(text: "share", project: "map")
+        board.selected = "done"
+        #expect(board.search.isEmpty)
+    }
+
     @Test func groupOrderingAndSearch() {
         let first = Entry(
             id: UUID().uuidString, title: "One", path: "/a/A", updated: 1,
@@ -362,9 +416,9 @@ final class BoardTests {
         #expect(board.blocks(menu: true).first?.group == nil, "single")
         board.data.done = [:]
         #expect(board.blocks(menu: true).first?.items.count == 2, "group")
-        board.query = "test"
+        board.search.text = "test"
         #expect(board.blocks().first?.items.count == 1, "alias search")
-        board.query = ""
+        board.search.text = ""
         board.data.hidden = ["A"]
         #expect(board.blocks().first?.items.first?.id == other.id, "filter")
         board.data.hidden = []
@@ -623,7 +677,7 @@ final class BoardTests {
         #expect(turns() == [run.id: "c", alert.id: "a"])
         board.archive([alert.id])
         #expect(turns() == [run.id: "c"])
-        board.query = "other project"
+        board.search.text = "other project"
         #expect(turns().isEmpty)
         board.menuVisible = true
         #expect(turns(menu: true) == [run.id: "c"])
@@ -640,9 +694,9 @@ final class BoardTests {
         let group = Folder(name: "Pair")
         board.data.groups = [group]
         board.data.move([active.id, other.id], to: group.id)
-        board.query = other.title
+        board.search.text = other.title
         #expect(board.blocks().first?.archived == false, "search preserves a recent group's section")
-        board.query = ""
+        board.search.text = ""
         board.selection = [active.id]
         board.archive([active.id, "missing"])
         #expect(

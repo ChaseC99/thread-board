@@ -144,8 +144,7 @@ struct MainView: View {
         if let g = b.group { groupCard(b, g, small) } else if let e = b.items.first { row(e, small, b) }
     }
 
-    func tasks(_ small: Bool) -> some View {
-        let blocks = d.blocks(newestLast: small)
+    func tasks(_ small: Bool, blocks: [TaskBlock]) -> some View {
         let current = d.selected == "done" ? blocks : blocks.filter { !$0.archived }
         let turns = d.activeTurns(in: current)
         let aged = blocks.filter(\.archived)
@@ -196,12 +195,12 @@ struct MainView: View {
                 .id(small)
                 .onChange(of: showOlder) {
                     // Leave the bottom anchor alone unless the user scrolled up to reach Older.
-                    if small && showOlder && showHistory && !atBottom && d.query.isEmpty {
+                    if small && showOlder && showHistory && !atBottom && d.search.isEmpty {
                         proxy.scrollTo(BoardAnchor.older, anchor: UnitPoint(x: 0.5, y: 0.25))
                     }
                 }
                 .onChange(of: current.last?.items.last?.lastPromptAt) { previous, latest in
-                    guard small, showHistory, !showOlder, d.query.isEmpty,
+                    guard small, showHistory, !showOlder, d.search.isEmpty,
                         (latest ?? 0) > (previous ?? 0)
                     else { return }
                     proxy.scrollTo(BoardAnchor.recent, anchor: .bottom)
@@ -210,10 +209,10 @@ struct MainView: View {
                 .overlay {
                     if blocks.isEmpty {
                         VStack(spacing: 0) {
-                            if small && d.boardVisible && !showOlder && d.selected != "done" && d.query.isEmpty {
+                            if small && d.boardVisible && !showOlder && d.selected != "done" && d.search.isEmpty {
                                 BoardExtras(d: d, carousel: $carousel)
                             }
-                            ContentUnavailableView(d.query.isEmpty ? "No tasks" : "No matches", systemImage: "tray")
+                            ContentUnavailableView(d.search.isEmpty ? "No tasks" : "No matches", systemImage: "tray")
                                 .frame(maxHeight: small && !showOlder && d.selected != "done" ? 145 : .infinity)
                         }
                     }
@@ -234,13 +233,15 @@ struct MainView: View {
     var body: some View {
         GeometryReader { geo in
             let small = geo.size.width < 650
+            let blocks = d.selected == "settings" ? [] : d.blocks(newestLast: small)
             HStack(spacing: 0) {
                 if !small {
                     sidebar
                     Divider()
                 }
                 VStack(spacing: 0) {
-                    TaskHeader(d: d, small: small)
+                    TaskHeader(d: d, small: small, suggestions: d.projectSuggestions(in: blocks))
+                        .zIndex(1)
                     Divider()
                     if !d.error.isEmpty {
                         HStack {
@@ -252,19 +253,18 @@ struct MainView: View {
                     if d.selected == "settings" {
                         SettingsView(d: d)
                     } else {
-                        tasks(small)
+                        tasks(small, blocks: blocks)
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.frame(minWidth: 280, minHeight: 320)
             .onChange(of: d.selected) {
                 resetSelection()
-                d.query = ""
                 showOlder = false
             }
-            .onChange(of: d.query) {
+            .onChange(of: d.search) {
                 resetSelection()
-                showOlder = !d.query.isEmpty
+                showOlder = !d.search.isEmpty
             }
             .onChange(of: showOlder) { resetSelection() }
     }

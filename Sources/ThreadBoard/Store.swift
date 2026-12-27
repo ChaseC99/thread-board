@@ -140,6 +140,14 @@ struct TaskBlock:Identifiable {
     var archived=false
     var id:String {(archived ? "aged-":"")+(group?.id ?? items[0].id)}
 }
+
+struct BoardSearch: Equatable {
+    var text = ""
+    var project: String?
+    var isEmpty: Bool { project == nil && text.isEmpty }
+    var term: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
 let home=FileManager.default.homeDirectoryForCurrentUser
 @MainActor @Observable
 final class Desk {
@@ -198,9 +206,11 @@ final class Desk {
     var trusted = -1
     var error=""
     var online = false
-    var selected = "all"
+    var selected = "all" {
+        didSet { if selected != oldValue { search = BoardSearch() } }
+    }
     var selection=Set<String>()
-    var query=""
+    var search = BoardSearch()
     private var currentChat: (id: String, since: Double, autoOpened: Activity?)?
     func isCurrent(_ entry:Entry)->Bool {currentChat?.id == entry.id}
     var settingsChanged:(()->Void)?
@@ -663,9 +673,35 @@ final class Desk {
     func summary(_ b:TaskBlock)->Phase {
         b.items.lazy.map(phase).min(by:{$0.rawValue<$1.rawValue}) ?? .unknown
     }
+
+    func projectSuggestions(in blocks: [TaskBlock]) -> [ProjectShortcut] {
+        let term = search.term
+        guard search.project == nil, !term.isEmpty else { return [] }
+
+        // Reuse the matching rows so suggestions follow the current list, including Archive.
+        var seen = Set<String>()
+        var matches: [(project: ProjectShortcut, prefix: Bool)] = []
+        for entry in blocks.lazy.flatMap(\.items) {
+            guard let key = entry.project, seen.insert(key).inserted else { continue }
+            let name = data.projects[key] ?? key
+            let names = [name, key]
+            guard names.contains(where: { $0.localizedCaseInsensitiveContains(term) }) else { continue }
+            let prefix = names.contains {
+                $0.range(of: term, options: [.anchored, .caseInsensitive], locale: .current) != nil
+            }
+            matches.append((ProjectShortcut(name: name, path: entry.path), prefix))
+        }
+        return matches.sorted {
+            if $0.prefix != $1.prefix { return $0.prefix }
+            let order = $0.project.name.localizedStandardCompare($1.project.name)
+            return order == .orderedSame ? $0.project.key < $1.project.key : order == .orderedAscending
+        }.map(\.project)
+    }
+
     func blocks(menu:Bool=false,newestLast:Bool=false)->[TaskBlock] {
         let key=menu ? "all":selected
-        let q=menu ? "":query.trimmingCharacters(in:.whitespacesAndNewlines)
+        let filter = menu ? BoardSearch() : search
+        let q = filter.term
         let rows=data.tasks.values.filter{e in
             if e.isClaudeCode && !claudeIDs.contains(e.id) { return false }
             let g=data.membership[e.id]
@@ -684,7 +720,8 @@ final class Desk {
                 data.done[$0.id] != nil || (claudePhases[$0.id] == nil && now - ageStamp($0) >= Self.archiveInterval)
             }
             let matches = items.filter { e in
-                q.isEmpty || [title(e), e.title, project(e) ?? "", group?.name ?? "", e.path, e.app.rawValue]
+                if let project = filter.project, e.project != project { return false }
+                return q.isEmpty || [title(e), e.title, project(e) ?? "", group?.name ?? "", e.path, e.app.rawValue]
                     .contains { $0.localizedCaseInsensitiveContains(q) }
             }
             let sections = Dictionary(grouping: matches) { entry in
@@ -735,7 +772,6 @@ final class Desk {
         next.move(ids, to: group.id)
         data = next
         selected = group.id
-        query = ""
     }
     func alias(_ e:Entry){
         if let s=edit("Local task name",title(e),allowEmpty:true){data.aliases[e.id]=s.isEmpty || s==e.title ? nil:s}
