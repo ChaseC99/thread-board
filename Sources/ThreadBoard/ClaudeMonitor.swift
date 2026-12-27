@@ -17,7 +17,7 @@ final class ClaudeMonitor {
         self.receive = receive
     }
 
-    func start() {
+    func start(latency: TimeInterval = 0.2) {
         guard stream == nil else { return }
         let paths = [feed.history.path, feed.sessions.path, feed.navigation.path, feed.messages.path]
         var context = FSEventStreamContext()
@@ -56,7 +56,7 @@ final class ClaudeMonitor {
         }
         if let source = FSEventStreamCreate(
             nil, callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            0.2, FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents)) {
+            latency, FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents)) {
             FSEventStreamSetDispatchQueue(source, .main)
             if FSEventStreamStart(source) {
                 stream = source

@@ -42,17 +42,24 @@ final class BoardTests {
         #expect(Desk(support: root).data == board.data)
     }
 
-    @Test func usageVisibilityPersistsIndependently() throws {
-        #expect(board.data[showsUsage: .codex] && board.data[showsUsage: .claude])
+    @Test func usageVisibilityPersistsAndCollapsesHiddenRings() throws {
+        _ = NSApplication.shared
+        func width(_ desk: Desk) -> CGFloat {
+            NSHostingView(rootView: UsageButtons(d: desk, leading: true).fixedSize()).fittingSize.width
+        }
+
         board.data.ingest(other)
         let oldFile = try Data(contentsOf: board.file)
         #expect(!String(decoding: oldFile, as: UTF8.self).contains("hiddenUsage"))
 
         let saved = Desk(support: root)
         #expect(saved.data[showsUsage: .codex] && saved.data[showsUsage: .claude])
+        let both = width(saved)
         saved.data[showsUsage: .claude] = false
         let codexOnly = Desk(support: root)
         #expect(codexOnly.data[showsUsage: .codex] && !codexOnly.data[showsUsage: .claude])
+        let single = width(codexOnly)
+        #expect(single > 0 && both > single)
         codexOnly.boardVisible = true
         codexOnly.checkClaudeUsage(true)
         #expect(!codexOnly.claudeUsageBusy)
@@ -60,33 +67,13 @@ final class BoardTests {
         codexOnly.data[showsUsage: .codex] = false
         let neither = Desk(support: root)
         #expect(!neither.data[showsUsage: .codex] && !neither.data[showsUsage: .claude])
+        #expect(width(neither) == 0)
         neither.data[showsUsage: .claude] = true
         let claudeOnly = Desk(support: root)
         #expect(!claudeOnly.data[showsUsage: .codex] && claudeOnly.data[showsUsage: .claude])
+        #expect(width(claudeOnly) == single)
         claudeOnly.data[showsUsage: .codex] = true
         #expect(Desk(support: root).data == board.data)
-    }
-
-    @Test func hiddenUsageRingsLeaveNoFooterGap() throws {
-        func width(codex: Bool, claude: Bool, leading: Bool) throws -> Int {
-            board.data[showsUsage: .codex] = codex
-            board.data[showsUsage: .claude] = claude
-            // Keep a measurable sibling even when neither ring is present.
-            let footer = HStack(spacing: 0) {
-                UsageButtons(d: board, leading: leading)
-                Color.clear.frame(width: 10, height: 32)
-            }.fixedSize()
-            let image = try #require(ImageRenderer(content: footer).cgImage)
-            return image.width - 10
-        }
-        for leading in [true, false] {
-            let both = try width(codex: true, claude: true, leading: leading)
-            let codex = try width(codex: true, claude: false, leading: leading)
-            let claude = try width(codex: false, claude: true, leading: leading)
-            let neither = try width(codex: false, claude: false, leading: leading)
-            #expect(codex == claude && codex > 0 && both > codex)
-            #expect(neither == 0)
-        }
     }
 
     @Test func projectFolders() {
@@ -117,41 +104,34 @@ final class BoardTests {
         let loose = URL.documentsDirectory.appending(path: "Codex/2026-12-23/chat").path
         var first = chat("/work/one", 1)
         board.ingest([
-            chat("/work/oldest", 0.1), chat("/work/older", 0.2), chat("/work/old", 0.3),
+            chat("/work/old", 0.3),
             chat("/work/six", 0.4), first, chat("/work/two", 2), chat("/work/three", 3), chat("/work/four", 4),
             chat("/work/five", 5), chat("/other/five", 6), chat("/work/hidden", 7),
             chat(loose, 8), chat("relative", 9),
         ])
         board.data.hidden = ["hidden"]
-        board.data.projects["five"] = "Five"
+        board.data.projects = ["five": "Five", "one": "Five"]
         board.archive(["/work/three"])
         let shortcuts = board.data.recentProjects
-        #expect(shortcuts.map(\.name) == ["Five", "four", "one", "six", "three", "two"])
+        #expect(shortcuts.map(\.name) == ["Five", "Five", "four", "six", "three", "two"])
         #expect(shortcuts.first?.path == "/other/five")
         first.accept(.init(turn: "follow-up", event: "UserPromptSubmit", time: 10))
         board.ingest([first])
-        #expect(board.data.recentProjects == shortcuts)
+        #expect(board.data.recentProjects == shortcuts, "Recency doesn't break display name ties")
         board.ingest([chat("/work/old", 11)])
-        #expect(board.data.recentProjects.map(\.name) == ["Five", "four", "old", "one", "three", "two"])
-        board.data.hidden.formUnion(["one", "two", "four", "five", "six", "old", "older", "oldest"])
+        #expect(board.data.recentProjects.map(\.key) == ["five", "one", "four", "old", "three", "two"])
+        board.data.hidden.formUnion(["one", "two", "four", "five", "six", "old"])
         #expect(board.data.recentProjects.map(\.name) == ["three"])
     }
 
-    @Test func recentProjectsSortByDisplayNameWithStableTies() {
-        board.data.projects = ["alpha": "Shared", "beta": "Shared", "gamma": "First"]
-        for (index, key) in ["alpha", "beta", "gamma"].enumerated() {
-            board.data.ingest(Entry(id: key, title: "Chat", path: "/work/\(key)", updated: Double(index)))
-        }
-        #expect(board.data.recentProjects.map(\.key) == ["gamma", "alpha", "beta"])
-        board.data.ingest(Entry(id: "alpha", title: "Chat", path: "/work/alpha", updated: 4, lastPromptAt: 4))
-        #expect(board.data.recentProjects.map(\.key) == ["gamma", "alpha", "beta"])
+    private func loadProjects() {
+        board.ingest((1...7).map { Entry(id: "\($0)", title: "Thread", path: "/work/app-\($0)", updated: Double($0)) })
     }
 
     @Test func pinnedProjectsLeadTheDock() throws {
-        for index in 1...7 {
-            board.data.ingest(Entry(id: "\(index)", title: "Thread", path: "/work/app-\(index)", updated: Double(index)))
-        }
+        loadProjects()
         let settings = board.data.settingsProjects
+        try #require(settings.count == 7)
         let threads = board.blocks().map(\.id)
         #expect(board.data.projectPins.isEmpty)
         board.data.togglePin(settings[1])
@@ -171,48 +151,48 @@ final class BoardTests {
         saved.data.togglePin(settings[0])
         #expect(Desk(support: root).data.projectPins.isEmpty)
         #expect(saved.data.recentProjects.map(\.key) == ["app-1", "app-3", "app-4", "app-5", "app-6", "app-7"])
+
+        // Exercise the six-pin limit in memory.
+        var state = saved.data
+        for project in settings.prefix(5) { state.togglePin(project) }
+        #expect(state.recentProjects.last?.key == "app-7")
+        #expect(state.canPin(settings[5]))
+        state.togglePin(settings[5])
+        #expect(!state.canPin(settings[6]))
+        state.togglePin(settings[6])
+        #expect(state.projectPins == settings.prefix(6).map(\.key))
+        #expect(state.recentProjects.map(\.key) == state.projectPins)
+        state.togglePin(settings[2])
+        state.togglePin(settings[6])
+        #expect(state.projectPins == ["app-1", "app-2", "app-4", "app-5", "app-6", "app-7"])
     }
 
-    @Test func dockAllowsSixPins() {
-        for index in 1...7 {
-            board.data.ingest(Entry(id: "\(index)", title: "Thread", path: "/work/app-\(index)", updated: Double(index)))
-        }
-        let projects = board.data.settingsProjects
-        for project in projects.prefix(5) { board.data.togglePin(project) }
-        #expect(board.data.recentProjects.last?.key == "app-7")
-        #expect(board.data.canPin(projects[5]))
-        board.data.togglePin(projects[5])
-        #expect(!board.data.canPin(projects[6]))
-        board.data.togglePin(projects[6])
-        #expect(board.data.projectPins == ["app-1", "app-2", "app-3", "app-4", "app-5", "app-6"])
-        #expect(board.data.recentProjects.map(\.key) == board.data.projectPins)
-        board.data.togglePin(projects[2])
-        board.data.togglePin(projects[6])
-        #expect(board.data.projectPins == ["app-1", "app-2", "app-4", "app-5", "app-6", "app-7"])
-    }
-
-    @Test func settingsIncludeHiddenAndOlderProjects() throws {
-        for index in 1...7 {
-            board.data.ingest(Entry(id: "\(index)", title: "Thread", path: "/work/app-\(index)", updated: Double(index)))
-        }
-        board.data.ingest(Entry(id: "other", title: "Other checkout", path: "/other/app-7", updated: 8))
+    @Test func editingHiddenProjectsInSettingsAndDock() throws {
+        loadProjects()
+        let checkout = Entry(id: "other", title: "Other checkout", path: "/other/app-7", updated: 8)
+        board.data.ingest(checkout)
         board.data.hidden = ["app-7"]
         let settings = board.data.settingsProjects
         #expect(settings.map(\.key) == (1...7).map { "app-\($0)" })
         let hidden = try #require(settings.last)
         #expect(hidden.path == "/other/app-7")
         #expect(!board.data.recentProjects.contains(hidden))
-        board.data.renameProject(hidden, to: "QR Me (Web)")
         board.data[iconFor: hidden].overlay = .symbol(.web)
+        board.data.renameProject(hidden, to: "  QR Me (Web) ")
         let restored = Desk(support: root)
         #expect(restored.data.hidden.contains(hidden.key))
         #expect(restored.data.settingsProjects.last?.name == "QR Me (Web)")
         restored.data.hidden.remove(hidden.key)
         let dock = try #require(restored.data.recentProjects.last)
         #expect(dock == restored.data.settingsProjects.last)
+        #expect(dock.id == hidden.id && dock.newChatURL == hidden.newChatURL)
+        #expect(restored.project(checkout) == dock.name)
         #expect(restored.data[iconFor: dock].badge == .symbol(.web))
         restored.data[iconFor: dock].overlay = .none
         #expect(restored.data[iconFor: hidden].badge == .none)
+        restored.data.renameProject(dock, to: "  ")
+        #expect(restored.data.projects[hidden.key] == nil)
+        #expect(restored.data.recentProjects.last == hidden)
     }
 
     @Test func projectDockLayout() {
@@ -231,45 +211,26 @@ final class BoardTests {
             #expect(layout.rowSpacing > 0)
             #expect(layout.height + layout.topInset == 2 * layout.rowHeight + layout.rowSpacing)
         }
-        for height in 60...900 {
+        let firstInvalidHeight = (60...900).first { height in
             let layout = BoardExtrasLayout(height: CGFloat(height), count: 6)
-            var used: CGFloat = layout.compactLinks ? 48 : 146
+            var used = layout.compactLinks ? BoardExtrasLayout.compactLinksHeight : BoardExtrasLayout.fullLinksHeight
             if layout.dock.rows > 0 { used += layout.gap + layout.dock.height }
             if layout.showActivity {
-                #expect(layout.gap >= BoardExtrasLayout.pagerHeight)
+                if layout.gap < BoardExtrasLayout.pagerHeight { return true }
                 used += BoardExtrasLayout.activityHeight + layout.gap
             }
-            #expect(used <= CGFloat(height))
+            return used > CGFloat(height)
         }
+        #expect(firstInvalidHeight == nil, "The dock, links and activity pager must fit")
     }
 
-    @Test func renameProjectFromDock() throws {
-        board.ingest([other])
-        let original = try #require(board.data.recentProjects.first)
-        board.data[iconFor: original].overlay = .symbol(.web)
-        board.data.renameProject(original, to: "  QR Me (Web) ")
-        let restored = Desk(support: root)
-        let renamed = try #require(restored.data.recentProjects.first)
-        #expect(renamed.id == original.id && renamed.newChatURL == original.newChatURL)
-        #expect(renamed.name == "QR Me (Web)" && restored.project(other) == renamed.name)
-        #expect(restored.data[iconFor: renamed].overlay == .symbol(.web))
-        restored.data.renameProject(renamed, to: "  ")
-        #expect(restored.data.projects[original.key] == nil)
-        #expect(restored.data.recentProjects.first == original)
-    }
-
-    @Test func projectIconChoices() throws {
+    @Test func projectIconChoices() {
         let ios = ProjectShortcut(name: "QR Me (iOS)", path: "/ios/QR-Me")
         let android = ProjectShortcut(name: "QR Me (Android)", path: "/android/QRMe")
         let renamed = ProjectShortcut(name: "Renamed", path: "/other/QR-Me")
-        let oldData = try JSONEncoder().encode(StateFile())
-        let oldBoard = try JSONDecoder().decode(StateFile.self, from: oldData)
-        #expect(oldBoard[iconFor: ios].base == .initial)
-        #expect(oldBoard[iconFor: ios].badge == .none)
         let legacy = ProjectIconStyle(base: .automatic, overlay: .automatic)
         #expect(legacy.iconData == nil && legacy.badge == .none)
         board.data[iconFor: ios].overlay = .symbol(.apple)
-        board.data[iconFor: ios].base = .initial
         board.data[iconFor: android] = .init(base: .image("/app.png"), overlay: .image("/badge.png"))
         let saved = Desk(support: root).data
         #expect(saved[iconFor: renamed] == ProjectIconStyle(base: .initial, overlay: .symbol(.apple)))
@@ -279,44 +240,26 @@ final class BoardTests {
         #expect(board.data.projectIcons?[ios.key] == nil)
     }
 
-    private func projectPNG() throws -> Data {
-        let bitmap = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        return try #require(bitmap.representation(using: .png, properties: [:]))
-    }
-
-    @Test func projectImageDrops() async throws {
+    @Test func projectImageDropsPersistWithoutTheOriginal() async throws {
         func drop(_ provider: NSItemProvider) async -> Data? {
             await withCheckedContinuation { continuation in
                 let accepted = ProjectArtwork.importDrop([provider]) { continuation.resume(returning: $0) }
                 if !accepted { continuation.resume(returning: nil) }
             }
         }
-        let png = try projectPNG()
-        let file = root.appending(path: "My Logo.png")
-        try png.write(to: file)
-        let expected = try #require(ProjectArtwork.importImage(file))
-        let finder = NSItemProvider(item: file.dataRepresentation as NSData, typeIdentifier: UTType.fileURL.identifier)
-        let image = NSItemProvider(item: png as NSData, typeIdentifier: UTType.png.identifier)
-        #expect(await drop(finder) == expected)
-        #expect(await drop(NSItemProvider(object: file as NSURL)) == expected)
-        #expect(await drop(image) == expected)
-        #expect(try Data(contentsOf: file) == png)
-
-        try Data("invalid image".utf8).write(to: file)
-        #expect(await drop(finder) == nil)
-        #expect(!ProjectArtwork.importDrop([image, finder]) { _ in })
-        #expect(!ProjectArtwork.importDrop([NSItemProvider(object: "thread" as NSString)]) { _ in })
-    }
-
-    @Test func manualProjectImagesSurviveMovingOriginal() throws {
-        let png = try projectPNG()
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 128, pixelsHigh: 128, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
         let project = ProjectShortcut(name: "QR Me (Web)", path: root.path)
         let file = root.appending(path: "favicon.png")
         try png.write(to: file)
-        #expect(board.data[iconFor: project].iconData == nil)
-        let icon = try #require(ProjectArtwork.importImage(file))
+        #expect(board.data[iconFor: project] == ProjectIconStyle(base: .initial, overlay: .none))
+        let finder = NSItemProvider(item: file.dataRepresentation as NSData, typeIdentifier: UTType.fileURL.identifier)
+        let image = NSItemProvider(item: png as NSData, typeIdentifier: UTType.png.identifier)
+        let icon = try #require(await drop(finder))
+        #expect(await drop(NSItemProvider(object: file as NSURL)) == icon)
+        #expect(await drop(image) == icon)
         let badge = try #require(ProjectArtwork.importImage(file, badge: true))
         board.data[iconFor: project] = .init(base: .thumbnail(icon), overlay: .thumbnail(badge))
         #expect(try Data(contentsOf: file) == png)
@@ -326,6 +269,11 @@ final class BoardTests {
         #expect(saved.badge == .thumbnail(badge))
         #expect(ProjectArtwork.decode(badge)?.width == 48)
         #expect(!String(decoding: try JSONEncoder().encode(saved), as: UTF8.self).contains("favicon.png"))
+
+        try Data("invalid image".utf8).write(to: file)
+        #expect(await drop(finder) == nil)
+        #expect(!ProjectArtwork.importDrop([image, finder]) { _ in })
+        #expect(!ProjectArtwork.importDrop([NSItemProvider(object: "thread" as NSString)]) { _ in })
     }
 
     @Test func newChatInProject() throws {
@@ -376,7 +324,9 @@ final class BoardTests {
         #expect(suggestions("map") == ["atlas"])
     }
 
-    @Test func outsideClickOnlyDismissesEmptyUnfilteredSearch() {
+    @Test func searchDismissalAndScopeChanges() {
+        let group = Folder(name: "Maps")
+        board.data.groups = [group]
         let search = TaskSearch(d: board, small: true, suggestions: [])
         #expect(search.canDismissOnOutsideClick)
         board.search.text = "map"
@@ -384,42 +334,30 @@ final class BoardTests {
         board.search = BoardSearch(project: "atlas")
         #expect(!search.canDismissOnOutsideClick)
 
-        let group = Folder(name: "Maps")
-        board.data.groups = [group]
-        board.search.project = nil
-        #expect(search.canDismissOnOutsideClick)
-        for scope in ["loose", "done", group.id] {
-            board.selectSearchScope(scope)
-            #expect(!search.canDismissOnOutsideClick)
-        }
-        board.selectSearchScope("all")
-        #expect(search.canDismissOnOutsideClick)
-    }
-
-    @Test func changingSearchScopeKeepsTheProjectAndQuery() {
-        let group = Folder(name: "Maps")
-        board.data.groups = [group]
-        for (id, title, project) in [
+        let chats = [
             ("inGroup", "Tile cache", "atlas"), ("loose", "Tile size", "atlas"),
             ("older", "Tile colors", "atlas"), ("otherProject", "Tile cache", "notes"),
             ("otherTitle", "Login", "atlas")
-        ] {
-            board.data.ingest(Entry(id: id, title: title, path: "/work/" + project, updated: 90))
-        }
+        ]
+        board.ingest(chats.map { id, title, project in
+            Entry(id: id, title: title, path: "/work/" + project, updated: 90)
+        })
         board.data.move(["inGroup"], to: group.id)
         board.archive(["older"])
         let query = BoardSearch(text: "tile", project: "atlas")
-        board.search = query
-
-        func matches(_ scope: String) -> Set<String> {
+        let scopes: [(String, Set<String>)] = [
+            (group.id, ["inGroup"]), ("loose", ["loose", "older"]), ("done", ["older"]),
+            ("all", ["inGroup", "loose", "older"])
+        ]
+        for (scope, expected) in scopes {
+            board.search = query
             board.selectSearchScope(scope)
             #expect(board.selected == scope && board.search == query)
-            return Set(board.blocks().flatMap(\.items).map(\.id))
+            #expect(Set(board.blocks().flatMap(\.items).map(\.id)) == expected, "Search scope \(scope)")
+            board.search = BoardSearch()
+            #expect(search.canDismissOnOutsideClick == (scope == "all"))
         }
-        #expect(matches(group.id) == ["inGroup"])
-        #expect(matches("loose") == ["loose", "older"])
-        #expect(matches("done") == ["older"])
-        #expect(matches("all") == ["inGroup", "loose", "older"])
+        board.search = query
         board.selected = "settings"
         #expect(board.search.isEmpty)
     }

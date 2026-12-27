@@ -241,36 +241,25 @@ final class ClaudeNavigationTests {
         try FileManager.default.createDirectory(at: feed.navigation, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: feed.messages, withIntermediateDirectories: true)
         let desk = Desk(support: temp.appending(path: "board"))
-        var started = false
+        let now = Date.now.timeIntervalSince1970.rounded(.down)
+        try record(batch([visit(Int64(now * 1000))])).write(to: feed.navigation.appending(path: "000009.log"))
         var title: String?
         let monitor = ClaudeMonitor(feed: feed) {
             desk.ingestClaude($0)
             title = $0.titles[self.id]
-            started = true
         }
-        monitor.start()
-        defer { withExtendedLifetime(monitor) {} }
-        func waitFor(_ stage: String, _ condition: () -> Bool) async throws {
-            for _ in 0..<100 {
-                if condition() { return }
-                try await Task.sleep(for: .milliseconds(40))
-            }
-            try #require(condition(), "Timed out waiting for \(stage)")
-        }
-        try await waitFor("initial snapshot") { started }
-        let now = Date.now.timeIntervalSince1970.rounded(.down)
-        try record(batch([visit(Int64(now * 1000))])).write(to: feed.navigation.appending(path: "000009.log"))
-        try await waitFor("visit") { title == "Ideas 🗺️" }
+        monitor.start(latency: 0.01)
+        try await monitor.waitFor("initial visit") { title == "Ideas 🗺️" }
         #expect(desk.data.tasks[id] == nil)
         let file = feed.messages.appending(path: "000010.log")
         try journal(transcript([("human", now - 50)])).write(to: file)
-        try await waitFor("send") { desk.data.tasks[id]?.lastPromptAt == now - 50 }
+        try await monitor.waitFor("send") { desk.data.tasks[id]?.lastPromptAt == now - 50 }
         desk.archive([id])
         try record(batch([visit(Int64(now * 1000), title: "Revisited")])).write(to: feed.navigation.appending(path: "000010.log"))
-        try await waitFor("rotated navigation log") { title == "Revisited" }
+        try await monitor.waitFor("rotated navigation log") { title == "Revisited" }
         #expect(desk.data.done[id] != nil)
         try journal(transcript([("human", now - 10)]), sequence: 2).write(to: file)
-        try await waitFor("follow-up") { desk.data.tasks[id]?.lastPromptAt == now - 10 }
+        try await monitor.waitFor("follow-up") { desk.data.tasks[id]?.lastPromptAt == now - 10 }
         #expect(desk.data.done[id] == nil && desk.data.tasks.count == 1)
         let saved = try String(contentsOf: desk.file, encoding: .utf8)
         #expect(!saved.contains("private body"))

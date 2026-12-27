@@ -3,6 +3,19 @@ import Testing
 
 @testable import ThreadBoard
 
+extension ClaudeMonitor {
+    func waitFor(_ stage: String, _ condition: () -> Bool) async throws {
+        // The FSEvents callback holds an unretained reference to the monitor.
+        defer { withExtendedLifetime(self) {} }
+        let deadline = ContinuousClock.now + .seconds(4)
+        while ContinuousClock.now < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(condition(), "Timed out waiting for \(stage)")
+    }
+}
+
 @MainActor
 final class ClaudeTests {
     private let root: URL
@@ -177,30 +190,22 @@ final class ClaudeTests {
     }
 
     @Test func filesystemUpdatesWithoutRefresh() async throws {
-        var snapshots = 0
+        try save(process("busy"), to: processFile)
+        var started = false
         let monitor = ClaudeMonitor(feed: feed) { [desk] snapshot in
             desk.ingestClaude(snapshot)
-            snapshots += 1
+            started = true
         }
-        monitor.start()
-        defer { withExtendedLifetime(monitor) {} }
-        func waitFor(_ condition: () -> Bool) async throws {
-            for _ in 0..<100 {
-                if condition() { return }
-                try await Task.sleep(for: .milliseconds(40))
-            }
-            try #require(condition(), "Expected a filesystem update")
-        }
-        try await waitFor { snapshots > 0 }
+        monitor.start(latency: 0.01)
+        try await monitor.waitFor("initial snapshot") { started }
         try save(chat, to: chatFile)
-        try await waitFor { self.desk.data.tasks[self.id] != nil }
+        try await monitor.waitFor("new chat") { desk.data.tasks[id] != nil }
         let row = try #require(desk.data.tasks[id])
-        try save(process("busy"), to: processFile)
-        try await waitFor { self.desk.phase(row) == .running }
+        #expect(desk.phase(row) == .running)
         try save(process("waiting", waiting: "permission prompt"), to: processFile, atomic: false)
-        try await waitFor { self.desk.phase(row) == .attention }
+        try await monitor.waitFor("in-place session update") { desk.phase(row) == .attention }
         try FileManager.default.removeItem(at: processFile)
-        try await waitFor { self.desk.phase(row) != .attention }
+        try await monitor.waitFor("session removal") { desk.phase(row) != .attention }
 
         // Simulate a process exiting without removing its busy file.
         let worker = Process()
@@ -212,9 +217,9 @@ final class ClaudeTests {
         var busy = process("busy")
         busy["pid"] = worker.processIdentifier
         try save(busy, to: feed.sessions.appending(path: "\(worker.processIdentifier).json"))
-        try await waitFor { self.desk.phase(row) == .running }
+        try await monitor.waitFor("new session") { desk.phase(row) == .running }
         try input.fileHandleForWriting.close()
-        try await waitFor { self.desk.phase(row) != .running }
+        try await monitor.waitFor("process exit") { desk.phase(row) != .running }
     }
 }
 
